@@ -21,11 +21,29 @@ import { DiaryDetailModal } from './components/DiaryDetailModal';
 import { PhotoLightbox } from './components/PhotoLightbox';
 import { ConfirmModal } from './components/ConfirmModal';
 import { DataManagementModal } from './components/DataManagementModal';
+import { DistanceAnalyticsModal } from './components/DistanceAnalyticsModal';
 import { AppHelpModal } from './components/AppHelpModal';
 import { LoginModal } from './components/LoginModal';
 import { useLanguage } from './context/LanguageContext';
 import { useAuth } from './context/AuthContext';
-import { getCurrentGpsPosition, reverseGeocode, getLocalDateString } from './utils/geo';
+import {
+  getCurrentGpsPosition,
+  getCurrentGpsPositionFast,
+  getLastKnownGps,
+  saveLastKnownGps,
+  reverseGeocode,
+  getLocalDateString,
+  GpsResult,
+} from './utils/geo';
+import {
+  acquireAutoDiaryCrossTabLock,
+  computeNextAutoDiaryAt,
+  createAutoDiaryWorker,
+  notifyAutoDiarySavedInBackground,
+  registerAutoDiaryBackgroundSync,
+  releaseAutoDiaryCrossTabLock,
+  AutoDiaryWorkerController,
+} from './services/autoDiaryScheduler';
 import { getCachedDiaryTranslation, hasKorean, translateDiaryAsync } from './utils/translationService';
 import { 
   getAllLocalDiaries, 
@@ -68,7 +86,8 @@ import {
   CheckCircle2,
   AlertTriangle,
   Route,
-  Loader2
+  Loader2,
+  X
 } from 'lucide-react';
 
 export default function App() {
@@ -88,6 +107,9 @@ export default function App() {
   const [viewMode, setViewMode] = useState<ViewMode>('blog');
   const [toastMessage, setToastMessage] = useState<{ text: string; type: 'success' | 'error' | 'info' } | null>(null);
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
+  const [dataModalInitialTab, setDataModalInitialTab] = useState<'export' | 'import' | 'visits' | 'diag'>('export');
+  const returnToDataTabRef = useRef<'export' | 'import' | 'visits' | 'diag' | null>(null);
+  const [isDistanceModalOpen, setIsDistanceModalOpen] = useState(false);
   const [isHelpModalOpen, setIsHelpModalOpen] = useState(false);
   const [initialServerMeta] = useState(() => getCachedServerMetaMap());
   const [serverMetaMap, setServerMetaMap] = useState<Record<string, ServerDiaryMeta>>(initialServerMeta.metaMap);
@@ -107,6 +129,7 @@ export default function App() {
   >(null);
   const isFlushingDeletesRef = useRef(false);
   const isAutoPushingRef = useRef(false);
+  const lastAutoPushFinishedAtRef = useRef<number>(0);
   const failedAutoPushCooldownRef = useRef<Map<string, number>>(new Map());
   const isAdminRef = useRef(isAdmin);
   isAdminRef.current = isAdmin;
@@ -114,10 +137,26 @@ export default function App() {
   canEditLocalRef.current = canEditLocal;
   const autoDiarySettingsRef = useRef(autoDiarySettings);
   autoDiarySettingsRef.current = autoDiarySettings;
+  const diariesRef = useRef(diaries);
+  diariesRef.current = diaries;
+  const bootAutoEntriesRef = useRef<DiaryEntry[]>([]);
   const isAutoDiaryRunningRef = useRef(false);
   const [isAutoDiaryRunning, setIsAutoDiaryRunning] = useState(false);
+  const latestWatchedGpsRef = useRef<GpsResult | null>(null);
+  const autoRetryCountRef = useRef<number>(0);
+  const autoDiaryWorkerRef = useRef<AutoDiaryWorkerController | null>(null);
+  const [isAutoWakeLockActive, setIsAutoWakeLockActive] = useState(false);
   const lastManualSyncAtRef = useRef<number>(0);
   const lastAutoSyncAtRef = useRef<number>(0);
+
+  useEffect(() => {
+    if (toastMessage?.type !== 'info') return;
+    const msgText = toastMessage.text;
+    const guardTimer = window.setTimeout(() => {
+      setToastMessage((prev) => (prev?.type === 'info' && prev.text === msgText ? null : prev));
+    }, 90_000);
+    return () => window.clearTimeout(guardTimer);
+  }, [toastMessage]);
 
   // Auto-logout notice handler
   useEffect(() => {
@@ -156,11 +195,19 @@ export default function App() {
           if (repairedLocalRows.length > 0) {
             saveMultipleLocalDiaries(repairedLocalRows, true).catch(() => {});
           }
-          const { deduplicated } = deduplicateDiaries(sanitizedEntries);
+          const { deduplicated, removedIds } = deduplicateDiaries(sanitizedEntries);
+          if (removedIds.length > 0) {
+            saveMultipleLocalDiaries(deduplicated, true).catch(() => {});
+            removedIds.forEach((id) => deleteLocalDiary(id).catch(() => {}));
+          }
           const { entries: migratedEntries } = await migrateLocalDiariesIncludeAllDistance(deduplicated);
-          currentLocal = migratedEntries;
+          const mergedWithBootAuto =
+            bootAutoEntriesRef.current.length > 0
+              ? deduplicateDiaries([...bootAutoEntriesRef.current, ...migratedEntries]).deduplicated
+              : migratedEntries;
+          currentLocal = mergedWithBootAuto;
           if (isMounted) {
-            setDiaries(migratedEntries);
+            setDiaries(mergedWithBootAuto);
           }
         } else if (isMounted) {
           // If IndexedDB is empty, display localStorage fallback in memory (do not persist stripped stubs into IndexedDB)
@@ -219,7 +266,11 @@ export default function App() {
               if (syncRes.addedCount > 0 || syncRes.updatedCount > 0) {
                 const freshLocal = await getAllLocalDiaries();
                 const cleaned = freshLocal.map((item) => sanitizeDiaryEntry(item).entry);
-                setDiaries(deduplicateDiaries(cleaned).deduplicated);
+                const { deduplicated, removedIds } = deduplicateDiaries(cleaned);
+                if (removedIds.length > 0) {
+                  removedIds.forEach((id) => deleteLocalDiary(id).catch(() => {}));
+                }
+                setDiaries(deduplicated);
               }
               return true;
             }
@@ -316,9 +367,13 @@ export default function App() {
         loadDurablePendingServerDeleteIds().catch(() => []),
       ]);
       const pendingDeleteSet = new Set(pendingDelList);
-      const sourceList = deduplicateDiaries(
+      const { deduplicated: sourceList, removedIds: preDedupRemovedIds } = deduplicateDiaries(
         localRows.map((item) => sanitizeDiaryEntry(item).entry)
-      ).deduplicated;
+      );
+      if (preDedupRemovedIds.length > 0) {
+        saveMultipleLocalDiaries(sourceList, true).catch(() => {});
+        preDedupRemovedIds.forEach((id) => deleteLocalDiary(id).catch(() => {}));
+      }
 
       const now = Date.now();
       const targets = sourceList.filter((d) => {
@@ -338,9 +393,26 @@ export default function App() {
 
       let uploaded = 0;
       let failed = 0;
+      let lastErrorMsg = '';
       const nextMetaMap = { ...activeMetaMap };
+      const runWithTimeout = async <T,>(promise: Promise<T>, ms: number, errText: string): Promise<T> => {
+        let timerId: number | undefined;
+        try {
+          return await Promise.race([
+            promise,
+            new Promise<never>((_, reject) => {
+              timerId = window.setTimeout(() => reject(new Error(errText)), ms);
+            }),
+          ]);
+        } finally {
+          if (timerId !== undefined) window.clearTimeout(timerId);
+        }
+      };
 
       for (let i = 0; i < targets.length; i++) {
+        if (typeof navigator !== 'undefined' && !navigator.onLine) {
+          break;
+        }
         const rawTarget = targets[i];
         const originalId = rawTarget.id;
         inFlightUploadIdsRef.current.add(originalId);
@@ -359,13 +431,22 @@ export default function App() {
 
           if (diaryNeedsPhotoHydration(target)) {
             if (existingMeta) {
-              const hydrated = await hydrateDiaryPhotosFromServer(target, getIdToken, { force: true }).catch(() => null);
-              if (hydrated && !diaryNeedsPhotoHydration(hydrated)) {
-                target = hydrated;
-              } else {
-                failed++;
-                failedAutoPushCooldownRef.current.set(originalId, Date.now() + 60_000);
-                continue;
+              const validLocalPhotosCount = filterValidPhotos(target.photos).length;
+              const serverPhotoCount = existingMeta.photoSigs
+                ? Object.keys(existingMeta.photoSigs).length
+                : 0;
+              const hasAllServerPhotos =
+                validLocalPhotosCount > 0 && validLocalPhotosCount >= serverPhotoCount;
+              if (!hasAllServerPhotos && (existingMeta.hasSubcollectionPhotos || serverPhotoCount > 0)) {
+                const hydrated = await hydrateDiaryPhotosFromServer(target, getIdToken, { force: true }).catch(() => null);
+                if (hydrated && !diaryNeedsPhotoHydration(hydrated)) {
+                  target = hydrated;
+                } else {
+                  failed++;
+                  lastErrorMsg = '서버의 기존 사진 정보를 불러오지 못했습니다.';
+                  failedAutoPushCooldownRef.current.set(originalId, Date.now() + 60_000);
+                  continue;
+                }
               }
             } else {
               const uploadablePhotos = filterValidPhotos(target.photos)
@@ -380,7 +461,13 @@ export default function App() {
             }
           }
 
-          const { updatedDiary, meta } = await upsertDiaryToServer(target, getIdToken);
+          const photoCount = Math.max(1, target.photos?.length || 0);
+          const uploadTimeoutMs = Math.min(300_000, 60_000 + photoCount * 60_000);
+          const { updatedDiary, meta } = await runWithTimeout(
+            upsertDiaryToServer(target, getIdToken),
+            uploadTimeoutMs,
+            '일기 업로드 응답 시간이 초과되었습니다.'
+          );
           if (updatedDiary.id !== originalId) {
             await deleteLocalDiary(originalId).catch(() => {});
           }
@@ -389,10 +476,18 @@ export default function App() {
             ...meta,
             visitCount: nextMetaMap[meta.id]?.visitCount ?? meta.visitCount,
           };
-          failedAutoPushCooldownRef.current.delete(originalId);
+          saveCachedServerMetaMap(nextMetaMap);
+          if (getDiaryServerStatus(updatedDiary, nextMetaMap, true) !== 'synced') {
+            failedAutoPushCooldownRef.current.set(originalId, Date.now() + 120_000);
+            failedAutoPushCooldownRef.current.set(meta.id, Date.now() + 120_000);
+          } else {
+            failedAutoPushCooldownRef.current.delete(originalId);
+            failedAutoPushCooldownRef.current.delete(meta.id);
+          }
           uploaded++;
-        } catch (err) {
+        } catch (err: any) {
           console.error(`Auto-sync upload failed for ${originalId}:`, err);
+          if (err?.message) lastErrorMsg = String(err.message);
           failed++;
           failedAutoPushCooldownRef.current.set(originalId, Date.now() + 60_000);
         } finally {
@@ -411,10 +506,13 @@ export default function App() {
         setHasLoadedServerMeta(true);
         setIsServerOnline(true);
 
-        const refreshed = await getAllLocalDiaries();
-        const finalDiaries = deduplicateDiaries(
+        const refreshed = await getAllLocalDiaries().catch(() => diaries);
+        const { deduplicated: finalDiaries, removedIds: postDedupRemovedIds } = deduplicateDiaries(
           refreshed.map((item) => sanitizeDiaryEntry(item).entry)
-        ).deduplicated;
+        );
+        if (postDedupRemovedIds.length > 0) {
+          postDedupRemovedIds.forEach((id) => deleteLocalDiary(id).catch(() => {}));
+        }
         setDiaries(finalDiaries);
         setSelectedDiary((prev) => (prev ? finalDiaries.find((d) => d.id === prev.id) || prev : null));
 
@@ -422,21 +520,31 @@ export default function App() {
           text:
             failed === 0
               ? `일기 ${uploaded}개를 서버에 반영해 서버·로컬(${Object.keys(nextMetaMap).length}개)이 모두 "서버됨"으로 동기화되었습니다.`
-              : `일기 ${uploaded}개 서버 반영 완료 (${failed}개 실패 - 다시 시도해 주세요)`,
+              : `일기 ${uploaded}개 서버 반영 완료 (${failed}개 실패${lastErrorMsg ? `: ${lastErrorMsg}` : ' - 다시 시도해 주세요'})`,
           type: failed === 0 ? 'success' : 'error',
         });
-        setTimeout(() => setToastMessage(null), 4000);
+        setTimeout(() => setToastMessage(null), failed === 0 ? 4000 : 6000);
       } else if (failed > 0) {
         setToastMessage({
-          text: `서버 미반영 일기 ${failed}개 업로드 실패. 네트워크 상태를 확인 후 다시 시도해 주세요.`,
+          text: lastErrorMsg
+            ? `서버 업로드 실패: ${lastErrorMsg}`
+            : `서버 미반영 일기 ${failed}개 업로드 실패. 네트워크 상태를 확인 후 다시 시도해 주세요.`,
           type: 'error',
         });
-        setTimeout(() => setToastMessage(null), 4000);
+        setTimeout(() => setToastMessage(null), 6000);
+      } else {
+        setToastMessage((prev) =>
+          prev?.type === 'info' && prev.text.includes('서버에 자동 반영 중') ? null : prev
+        );
       }
 
       return { uploaded, failed, serverCount: Object.keys(nextMetaMap).length };
     } finally {
       isAutoPushingRef.current = false;
+      lastAutoPushFinishedAtRef.current = Date.now();
+      setToastMessage((prev) =>
+        prev?.type === 'info' && prev.text.includes('서버에 자동 반영 중') ? null : prev
+      );
     }
   };
 
@@ -462,9 +570,12 @@ export default function App() {
     isUpdatingDistanceIncludeRef.current = true;
     try {
       const localList = await getAllLocalDiaries().catch(() => diaries);
-      const cleanedLocal = deduplicateDiaries(
+      const { deduplicated: cleanedLocal, removedIds } = deduplicateDiaries(
         localList.map((item) => sanitizeDiaryEntry(item).entry)
-      ).deduplicated;
+      );
+      if (removedIds.length > 0) {
+        removedIds.forEach((id) => deleteLocalDiary(id).catch(() => {}));
+      }
 
       const { entries: migratedLocal, changedCount: localUpdated } =
         await migrateLocalDiariesIncludeAllDistance(cleanedLocal, { force: options?.force });
@@ -511,9 +622,12 @@ export default function App() {
             setServerMetaMap(syncAfter.serverMetaMap);
             setHasLoadedServerMeta(true);
             const fresh = await getAllLocalDiaries();
-            const finalEntries = deduplicateDiaries(
+            const { deduplicated: finalEntries, removedIds: postMigRemoved } = deduplicateDiaries(
               fresh.map((item) => sanitizeDiaryEntry(item).entry)
-            ).deduplicated;
+            );
+            if (postMigRemoved.length > 0) {
+              postMigRemoved.forEach((id) => deleteLocalDiary(id).catch(() => {}));
+            }
             setDiaries(finalEntries);
           }
         }
@@ -538,6 +652,7 @@ export default function App() {
       refreshServerStatus({ bypassCooldown: true }).catch(() => {});
       return;
     }
+    let delayedPushTimer: number | undefined;
     if (!isInitialSyncing && hasLoadedServerMeta) {
       const hasServerExcluded = (Object.values(serverMetaMap) as ServerDiaryMeta[]).some(
         (m) => m.includeInDistance === false
@@ -550,9 +665,21 @@ export default function App() {
         });
       }
       if (unsyncedLocalCount > 0) {
-        pushUnsyncedDiariesToServer().catch(() => {});
+        const elapsed = Date.now() - lastAutoPushFinishedAtRef.current;
+        if (elapsed >= 4000) {
+          pushUnsyncedDiariesToServer().catch(() => {});
+        } else {
+          delayedPushTimer = window.setTimeout(() => {
+            pushUnsyncedDiariesToServer().catch(() => {});
+          }, 4000 - elapsed);
+        }
       }
     }
+    return () => {
+      if (delayedPushTimer !== undefined) {
+        window.clearTimeout(delayedPushTimer);
+      }
+    };
   }, [isAdmin, isServerOnline, pendingDeleteIds.length, isInitialSyncing, hasLoadedServerMeta, unsyncedLocalCount, serverMetaMap]);
 
   // Refresh Cloud SQL server connectivity, server diary count, and pull any missing/updated diaries
@@ -598,10 +725,13 @@ export default function App() {
         setPendingDeleteIds(latestPending);
 
         const latestLocalRows = await getAllLocalDiaries();
-        const latestCleaned = deduplicateDiaries(
+        const { deduplicated: latestCleaned, removedIds: refreshRemovedIds } = deduplicateDiaries(
           latestLocalRows.map((item) => sanitizeDiaryEntry(item).entry)
-        ).deduplicated;
-        if (syncRes.addedCount > 0 || syncRes.updatedCount > 0 || deletedOnServerCount > 0) {
+        );
+        if (refreshRemovedIds.length > 0) {
+          refreshRemovedIds.forEach((id) => deleteLocalDiary(id).catch(() => {}));
+        }
+        if (syncRes.addedCount > 0 || syncRes.updatedCount > 0 || deletedOnServerCount > 0 || refreshRemovedIds.length > 0) {
           setDiaries(latestCleaned);
         }
 
@@ -686,7 +816,11 @@ export default function App() {
           if (syncRes.addedCount > 0 || syncRes.updatedCount > 0) {
             const refreshed = await getAllLocalDiaries();
             const cleaned = refreshed.map((item) => sanitizeDiaryEntry(item).entry);
-            setDiaries(deduplicateDiaries(cleaned).deduplicated);
+            const { deduplicated, removedIds } = deduplicateDiaries(cleaned);
+            if (removedIds.length > 0) {
+              removedIds.forEach((id) => deleteLocalDiary(id).catch(() => {}));
+            }
+            setDiaries(deduplicated);
           }
         }
       } catch {}
@@ -1110,6 +1244,19 @@ export default function App() {
 
   const runAutoLocationDiaryCheck = async (source: 'auto' | 'manual' = 'auto') => {
     if (!canEditLocalRef.current || isAutoDiaryRunningRef.current) return;
+
+    if (source === 'auto') {
+      const settingsNow = autoDiarySettingsRef.current;
+      if (!settingsNow.enabled || !settingsNow.nextAutoDiaryAt) return;
+      if (settingsNow.lastAutoDiaryAt && Date.now() - settingsNow.lastAutoDiaryAt < 20_000) {
+        return;
+      }
+      if (!acquireAutoDiaryCrossTabLock(settingsNow.nextAutoDiaryAt)) {
+        return;
+      }
+    }
+
+    const isBackground = typeof document !== 'undefined' && document.visibilityState === 'hidden';
     isAutoDiaryRunningRef.current = true;
     setIsAutoDiaryRunning(true);
 
@@ -1118,13 +1265,68 @@ export default function App() {
     }
 
     try {
-      const pos = await getCurrentGpsPosition();
+      let pos: GpsResult | null = null;
+      let usedBackgroundFallbackGps = false;
+      try {
+        pos = isBackground
+          ? await getCurrentGpsPositionFast(4500)
+          : await getCurrentGpsPosition();
+      } catch (gpsErr: any) {
+        const gpsMsg = String(gpsErr?.message || '');
+        const isPermissionDenied = gpsMsg.includes('권한') || gpsMsg.includes('거부');
+        if (isPermissionDenied) {
+          throw gpsErr;
+        }
+        const cachedInMem = latestWatchedGpsRef.current;
+        const persistedGps = getLastKnownGps(24 * 60 * 60_000);
+        const bestCached =
+          cachedInMem && (!persistedGps || cachedInMem.timestamp >= persistedGps.timestamp)
+            ? cachedInMem
+            : persistedGps;
+
+        if (isBackground) {
+          if (bestCached) {
+            pos = bestCached;
+            usedBackgroundFallbackGps = true;
+          } else {
+            const latestWithLoc = diariesRef.current.find(
+              (d) =>
+                d.location &&
+                Number.isFinite(d.location.lat) &&
+                Number.isFinite(d.location.lng) &&
+                (d.location.lat !== 0 || d.location.lng !== 0)
+            );
+            if (latestWithLoc?.location) {
+              pos = {
+                lat: latestWithLoc.location.lat,
+                lng: latestWithLoc.location.lng,
+                accuracy: latestWithLoc.location.accuracy || 100,
+                timestamp: latestWithLoc.updatedAt || latestWithLoc.createdAt || Date.now(),
+              };
+              usedBackgroundFallbackGps = true;
+            }
+          }
+        } else if (bestCached && Date.now() - bestCached.timestamp <= 30 * 60_000) {
+          pos = bestCached;
+          usedBackgroundFallbackGps = true;
+        }
+
+        if (!pos) {
+          throw gpsErr;
+        }
+      }
+
       const geoInfo = await reverseGeocode(pos.lat, pos.lng);
       const now = new Date();
       const nowMs = now.getTime();
       const dateStr = getLocalDateString(now);
       const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
       const placeLabel = geoInfo.landmark || geoInfo.region || geoInfo.address;
+      const currentSettings = autoDiarySettingsRef.current;
+      const scheduleSummary =
+        currentSettings.scheduleMode === 'time'
+          ? `지정 시각(${currentSettings.scheduledTime}) 자동 저장`
+          : `설정 주기(${currentSettings.intervalMinutes}분) 자동 저장`;
 
       const autoEntry: DiaryEntry = {
         id: `diary-${nowMs}`,
@@ -1137,8 +1339,11 @@ export default function App() {
           `• 위치 지역: ${geoInfo.region}`,
           `• 상세 주소: ${geoInfo.address}`,
           `• GPS 좌표: ${pos.lat.toFixed(5)}, ${pos.lng.toFixed(5)} (정확도 ±${pos.accuracy}m)`,
+          ...(usedBackgroundFallbackGps
+            ? ['• 위치 방식: 백그라운드 직전 확인 GPS 위치 기반 자동 저장']
+            : []),
           '',
-          '설정된 자동 위치 확인 주기에 따라 현재 위치가 자동으로 일기에 기록되었습니다.',
+          `${scheduleSummary}에 따라 현재 위치가 자동으로 일기에 기록되었습니다.`,
         ].join('\n'),
         location: {
           lat: pos.lat,
@@ -1147,7 +1352,7 @@ export default function App() {
           address: geoInfo.address,
           region: geoInfo.region,
           landmark: geoInfo.landmark,
-          isRealtimeGps: true,
+          isRealtimeGps: !usedBackgroundFallbackGps,
           includeInDistance: true,
         },
         photos: [],
@@ -1165,15 +1370,31 @@ export default function App() {
       };
 
       await saveLocalDiary(autoEntry);
-      setDiaries((prev) => sortDiariesDescending([autoEntry, ...prev]));
+      bootAutoEntriesRef.current = [...bootAutoEntriesRef.current, autoEntry];
+      setDiaries((prev) =>
+        sortDiariesDescending(deduplicateDiaries([autoEntry, ...prev]).deduplicated)
+      );
+      autoRetryCountRef.current = 0;
 
-      const currentSettings = autoDiarySettingsRef.current;
+      const nextScheduledAt = currentSettings.enabled
+        ? computeNextAutoDiaryAt(
+            currentSettings,
+            nowMs,
+            source === 'auto' ? currentSettings.nextAutoDiaryAt : nowMs
+          )
+        : null;
+
       updateAutoDiarySettings({
         lastAutoDiaryAt: nowMs,
-        nextAutoDiaryAt: currentSettings.enabled
-          ? nowMs + currentSettings.intervalMinutes * 60_000
-          : null,
+        nextAutoDiaryAt: nextScheduledAt,
       });
+
+      if (isBackground) {
+        notifyAutoDiarySavedInBackground(
+          "Hill's Blog 자동 일기 저장",
+          `${placeLabel} (${timeStr}) 기록이 백그라운드에서 저장되었습니다.`
+        ).catch(() => {});
+      }
 
       setToastMessage({
         text: `자동 일기 작성 완료: ${placeLabel} (${timeStr})`,
@@ -1185,6 +1406,7 @@ export default function App() {
       const isPermissionDenied = errMsg.includes('권한') || errMsg.includes('거부');
       const currentSettings = autoDiarySettingsRef.current;
       if (isPermissionDenied) {
+        autoRetryCountRef.current = 0;
         updateAutoDiarySettings({ enabled: false, nextAutoDiaryAt: null });
         setToastMessage({
           text: '위치 권한이 거부되어 자동 위치 확인 · 자동 일기 작성이 중지되었습니다.',
@@ -1193,9 +1415,24 @@ export default function App() {
         setTimeout(() => setToastMessage(null), 5000);
       } else {
         if (currentSettings.enabled) {
-          updateAutoDiarySettings({
-            nextAutoDiaryAt: Date.now() + currentSettings.intervalMinutes * 60_000,
-          });
+          if (source === 'auto' && autoRetryCountRef.current < 4) {
+            autoRetryCountRef.current += 1;
+            updateAutoDiarySettings({
+              nextAutoDiaryAt: Date.now() + 30_000,
+            });
+            if (autoRetryCountRef.current === 1) {
+              setToastMessage({
+                text: '위치 신호가 약해 30초 후 자동으로 다시 시도합니다.',
+                type: 'info',
+              });
+              setTimeout(() => setToastMessage(null), 3500);
+            }
+          } else {
+            autoRetryCountRef.current = 0;
+            updateAutoDiarySettings({
+              nextAutoDiaryAt: computeNextAutoDiaryAt(currentSettings, Date.now()),
+            });
+          }
         }
         if (source === 'manual') {
           setToastMessage({ text: `자동 위치 확인 실패: ${errMsg}`, type: 'error' });
@@ -1203,13 +1440,100 @@ export default function App() {
         }
       }
     } finally {
+      if (source === 'auto') {
+        releaseAutoDiaryCrossTabLock();
+      }
       isAutoDiaryRunningRef.current = false;
       setIsAutoDiaryRunning(false);
     }
   };
 
+  // Keep Screen Wake Lock & warm GPS cache active while Auto Diary is enabled and page is open
   useEffect(() => {
-    if (!canEditLocal || !autoDiarySettings.enabled) return;
+    if (!canEditLocal || !autoDiarySettings.enabled) {
+      setIsAutoWakeLockActive(false);
+      return;
+    }
+
+    let disposed = false;
+    let wakeLockSentinel: any = null;
+    let watchId: number | null = null;
+
+    const acquireWakeLock = async () => {
+      if (disposed || document.visibilityState !== 'visible') return;
+      try {
+        const wl = (navigator as any)?.wakeLock;
+        if (!wl || typeof wl.request !== 'function') return;
+        if (wakeLockSentinel && !wakeLockSentinel.released) return;
+        const sentinel = await wl.request('screen');
+        if (disposed) {
+          sentinel?.release?.().catch(() => {});
+          return;
+        }
+        wakeLockSentinel = sentinel;
+        setIsAutoWakeLockActive(true);
+        sentinel.addEventListener?.('release', () => {
+          if (!disposed) {
+            wakeLockSentinel = null;
+            setIsAutoWakeLockActive(false);
+          }
+        });
+      } catch {
+        if (!disposed) setIsAutoWakeLockActive(false);
+      }
+    };
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        acquireWakeLock();
+      }
+    };
+
+    acquireWakeLock();
+    document.addEventListener('visibilitychange', onVisibility);
+
+    if ('geolocation' in navigator) {
+      try {
+        watchId = navigator.geolocation.watchPosition(
+          (position) => {
+            const fix: GpsResult = {
+              lat: position.coords.latitude,
+              lng: position.coords.longitude,
+              accuracy: Math.round(position.coords.accuracy),
+              timestamp: position.timestamp || Date.now(),
+            };
+            latestWatchedGpsRef.current = fix;
+            saveLastKnownGps(fix);
+          },
+          () => {},
+          { enableHighAccuracy: false, maximumAge: 60_000, timeout: 20_000 }
+        );
+      } catch {}
+    }
+
+    return () => {
+      disposed = true;
+      document.removeEventListener('visibilitychange', onVisibility);
+      if (wakeLockSentinel && !wakeLockSentinel.released) {
+        wakeLockSentinel.release().catch(() => {});
+      }
+      wakeLockSentinel = null;
+      setIsAutoWakeLockActive(false);
+      if (watchId !== null && 'geolocation' in navigator) {
+        try {
+          navigator.geolocation.clearWatch(watchId);
+        } catch {}
+      }
+    };
+  }, [canEditLocal, autoDiarySettings.enabled]);
+
+  // Dedicated Web Worker + exact setTimeout + resume listeners for scheduled auto-diary execution
+  useEffect(() => {
+    if (!canEditLocal || !autoDiarySettings.enabled) {
+      autoDiaryWorkerRef.current?.dispose();
+      autoDiaryWorkerRef.current = null;
+      return;
+    }
 
     const checkDue = () => {
       const settings = autoDiarySettingsRef.current;
@@ -1219,20 +1543,65 @@ export default function App() {
       }
     };
 
-    checkDue();
-    const timer = window.setInterval(checkDue, 15_000);
-    const onVisible = () => {
-      if (document.visibilityState === 'visible') {
+    const workerController = createAutoDiaryWorker(checkDue);
+    autoDiaryWorkerRef.current = workerController;
+    if (autoDiarySettingsRef.current.nextAutoDiaryAt) {
+      workerController.schedule(autoDiarySettingsRef.current.nextAutoDiaryAt);
+    }
+    registerAutoDiaryBackgroundSync().catch(() => {});
+
+    const onWakeCheck = () => {
+      checkDue();
+    };
+    const onFocusOrOnline = () => {
+      checkDue();
+    };
+    const onServiceWorkerMessage = (event: MessageEvent) => {
+      if (event?.data?.type === 'AUTO_DIARY_SW_CHECK') {
         checkDue();
       }
     };
-    document.addEventListener('visibilitychange', onVisible);
+
+    document.addEventListener('visibilitychange', onWakeCheck);
+    document.addEventListener('resume', onFocusOrOnline as EventListener);
+    window.addEventListener('focus', onFocusOrOnline);
+    window.addEventListener('pageshow', onFocusOrOnline);
+    window.addEventListener('online', onFocusOrOnline);
+    if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+      navigator.serviceWorker.addEventListener('message', onServiceWorkerMessage);
+    }
 
     return () => {
-      window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', onVisible);
+      document.removeEventListener('visibilitychange', onWakeCheck);
+      document.removeEventListener('resume', onFocusOrOnline as EventListener);
+      window.removeEventListener('focus', onFocusOrOnline);
+      window.removeEventListener('pageshow', onFocusOrOnline);
+      window.removeEventListener('online', onFocusOrOnline);
+      if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+        navigator.serviceWorker.removeEventListener('message', onServiceWorkerMessage);
+      }
+      workerController.dispose();
+      if (autoDiaryWorkerRef.current === workerController) {
+        autoDiaryWorkerRef.current = null;
+      }
     };
-  }, [canEditLocal, autoDiarySettings.enabled, autoDiarySettings.nextAutoDiaryAt, autoDiarySettings.intervalMinutes]);
+  }, [canEditLocal, autoDiarySettings.enabled]);
+
+  useEffect(() => {
+    if (!canEditLocal || !autoDiarySettings.enabled) return;
+    const nextAt = autoDiarySettings.nextAutoDiaryAt;
+    autoDiaryWorkerRef.current?.schedule(nextAt);
+    if (nextAt && Date.now() >= nextAt && !isAutoDiaryRunningRef.current) {
+      runAutoLocationDiaryCheck('auto');
+    }
+  }, [
+    canEditLocal,
+    autoDiarySettings.enabled,
+    autoDiarySettings.nextAutoDiaryAt,
+    autoDiarySettings.scheduleMode,
+    autoDiarySettings.intervalMinutes,
+    autoDiarySettings.scheduledTime,
+  ]);
 
   const handleBatchUploadAllToServer = async (
     onProgress?: (current: number, total: number, title: string) => void
@@ -1280,12 +1649,20 @@ export default function App() {
 
         if (diaryNeedsPhotoHydration(target)) {
           if (existingMeta) {
-            const hydrated = await hydrateDiaryPhotosFromServer(target, getIdToken, { force: true }).catch(() => null);
-            if (hydrated && !diaryNeedsPhotoHydration(hydrated)) {
-              target = hydrated;
-            } else {
-              failed++;
-              continue;
+            const validLocalPhotosCount = filterValidPhotos(target.photos).length;
+            const serverPhotoCount = existingMeta.photoSigs
+              ? Object.keys(existingMeta.photoSigs).length
+              : 0;
+            const hasAllServerPhotos =
+              validLocalPhotosCount > 0 && validLocalPhotosCount >= serverPhotoCount;
+            if (!hasAllServerPhotos && (existingMeta.hasSubcollectionPhotos || serverPhotoCount > 0)) {
+              const hydrated = await hydrateDiaryPhotosFromServer(target, getIdToken, { force: true }).catch(() => null);
+              if (hydrated && !diaryNeedsPhotoHydration(hydrated)) {
+                target = hydrated;
+              } else {
+                failed++;
+                continue;
+              }
             }
           } else {
             // Brand-new entry for this server (e.g., imported JSON): keep valid embedded/external photos and drop stale relative /api paths
@@ -1324,7 +1701,13 @@ export default function App() {
       setIsServerOnline(true);
 
       const refreshed = await getAllLocalDiaries();
-      setDiaries(deduplicateDiaries(refreshed.map((item) => sanitizeDiaryEntry(item).entry)).deduplicated);
+      const { deduplicated: batchFinal, removedIds: batchRemovedIds } = deduplicateDiaries(
+        refreshed.map((item) => sanitizeDiaryEntry(item).entry)
+      );
+      if (batchRemovedIds.length > 0) {
+        batchRemovedIds.forEach((id) => deleteLocalDiary(id).catch(() => {}));
+      }
+      setDiaries(batchFinal);
 
       return { uploaded, skipped: diaries.length - total, failed };
     } finally {
@@ -1378,14 +1761,21 @@ export default function App() {
   };
 
   return (
-    <div className="flex flex-col flex-1 bg-stone-100 text-stone-900 font-sans selection:bg-amber-200 selection:text-amber-900 overflow-x-hidden pt-[90px] sm:pt-[100px]">
+    <div className="flex flex-col flex-1 bg-stone-100 dark:bg-stone-950 text-stone-900 dark:text-stone-100 font-sans selection:bg-amber-200 selection:text-amber-900 dark:selection:bg-amber-700 dark:selection:text-amber-50 overflow-x-hidden pt-[90px] sm:pt-[100px] transition-colors duration-200">
       <Navbar
         viewMode={viewMode}
         onViewModeChange={setViewMode}
         onOpenNewDiary={handleRequestNewDiary}
         onExportData={() => {
           if (canEditLocal || isAdmin) {
+            returnToDataTabRef.current = null;
+            setDataModalInitialTab('export');
             setIsExportModalOpen(true);
+          }
+        }}
+        onOpenDistanceAnalytics={() => {
+          if (canEditLocal || isAdmin) {
+            setIsDistanceModalOpen(true);
           }
         }}
         onOpenHelp={() => setIsHelpModalOpen(true)}
@@ -1397,6 +1787,7 @@ export default function App() {
         onRefreshServerStatus={refreshServerStatus}
         onTriggerAutoDiaryNow={() => runAutoLocationDiaryCheck('manual')}
         isAutoDiaryRunning={isAutoDiaryRunning}
+        isAutoWakeLockActive={isAutoWakeLockActive}
       />
 
       <main className="flex-1 w-full max-w-7xl mx-auto px-2 sm:px-3 lg:px-4 py-3 sm:py-4">
@@ -1456,7 +1847,7 @@ export default function App() {
         )}
       </main>
 
-      <footer className="shrink-0 bg-stone-900 text-stone-300 border-t border-stone-800 py-3 sm:py-3.5 shadow-md mt-auto">
+      <footer className="shrink-0 bg-stone-900 dark:bg-stone-900/95 text-stone-300 border-t border-stone-800 py-3 sm:py-3.5 shadow-md mt-auto">
         <div className="max-w-7xl mx-auto px-2 sm:px-3 lg:px-4 flex items-center justify-between gap-3 text-xs">
           <div className="flex items-center gap-2 min-w-0">
             <span className="font-bold text-white tracking-tight truncate">{t('appTitle')}</span>
@@ -1477,10 +1868,31 @@ export default function App() {
       <DiaryDetailModal
         isOpen={!!selectedDiary}
         diary={selectedDiary}
-        onClose={() => { setSelectedDiary(null); setOpenDetailAtVisits(false); }}
-        onEdit={(d) => { setSelectedDiary(null); setOpenDetailAtVisits(false); handleOpenEditDiary(d); }}
-        onDelete={(d) => handleRequestDeleteDiary(d)}
-        onViewOnMap={(d) => { setFocusedMapDiaryId(d.id); setViewMode('map'); }}
+        onClose={() => {
+          setSelectedDiary(null);
+          setOpenDetailAtVisits(false);
+          if (returnToDataTabRef.current) {
+            const tabToReturn = returnToDataTabRef.current;
+            returnToDataTabRef.current = null;
+            setDataModalInitialTab(tabToReturn);
+            setIsExportModalOpen(true);
+          }
+        }}
+        onEdit={(d) => {
+          returnToDataTabRef.current = null;
+          setSelectedDiary(null);
+          setOpenDetailAtVisits(false);
+          handleOpenEditDiary(d);
+        }}
+        onDelete={(d) => {
+          returnToDataTabRef.current = null;
+          handleRequestDeleteDiary(d);
+        }}
+        onViewOnMap={(d) => {
+          returnToDataTabRef.current = null;
+          setFocusedMapDiaryId(d.id);
+          setViewMode('map');
+        }}
         onOpenPhotoLightbox={(photos, index) => { setLightboxPhotos(photos); setLightboxIndex(index); setIsLightboxOpen(true); }}
         serverStatus={selectedDiary ? getDiaryServerStatus(selectedDiary, serverMetaMap, hasLoadedServerMeta) : 'not_on_server'}
         isUploadingToServer={selectedDiary ? Boolean(uploadingDiaryIds[selectedDiary.id]) : false}
@@ -1540,8 +1952,19 @@ export default function App() {
       />
       <DataManagementModal 
         isOpen={isExportModalOpen && (canEditLocal || isAdmin)} 
-        onClose={() => setIsExportModalOpen(false)} 
+        initialTab={dataModalInitialTab}
+        onClose={() => {
+          setIsExportModalOpen(false);
+          setDataModalInitialTab('export');
+        }} 
         diaries={diaries} 
+        serverMetaMap={serverMetaMap}
+        visitSyncVersion={visitSyncVersion}
+        onOpenDiaryVisits={(d) => {
+          returnToDataTabRef.current = 'visits';
+          setIsExportModalOpen(false);
+          handleSelectDiary(d, { scrollToVisits: true });
+        }}
         unsyncedCount={
           diaries.filter((d) => getDiaryServerStatus(d, serverMetaMap, hasLoadedServerMeta) !== 'synced').length +
           pendingDeleteIds.length
@@ -1625,7 +2048,10 @@ export default function App() {
             const { deduplicated: uniqueBatch } = deduplicateDiaries(toSave);
             await saveMultipleLocalDiaries(uniqueBatch, true);
             const fresh = await getAllLocalDiaries();
-            const { deduplicated: finalList } = deduplicateDiaries(fresh);
+            const { deduplicated: finalList, removedIds: importRemovedIds } = deduplicateDiaries(fresh);
+            if (importRemovedIds.length > 0) {
+              importRemovedIds.forEach((id) => deleteLocalDiary(id).catch(() => {}));
+            }
             setDiaries(finalList);
           }
 
@@ -1683,6 +2109,16 @@ export default function App() {
           }
         }}
       />
+      <DistanceAnalyticsModal
+        isOpen={isDistanceModalOpen && (canEditLocal || isAdmin)}
+        onClose={() => setIsDistanceModalOpen(false)}
+        diaries={diaries}
+        onSelectDiary={(d) => handleSelectDiary(d)}
+        onViewOnMap={(d) => {
+          setFocusedMapDiaryId(d.id);
+          setViewMode('map');
+        }}
+      />
       <AppHelpModal
         isOpen={isHelpModalOpen}
         onClose={() => setIsHelpModalOpen(false)}
@@ -1690,7 +2126,7 @@ export default function App() {
       <LoginModal />
 
       {toastMessage && (
-        <div className={`fixed top-18 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-xl text-xs font-semibold shadow-2xl border flex items-center gap-2 backdrop-blur-md animate-in fade-in slide-in-from-top-3 duration-200 max-w-[90vw] ${
+        <div className={`fixed top-18 left-1/2 -translate-x-1/2 z-50 pl-4 pr-2.5 py-2 rounded-xl text-xs font-semibold shadow-2xl border flex items-center gap-2 backdrop-blur-md animate-in fade-in slide-in-from-top-3 duration-200 max-w-[92vw] ${
           toastMessage.type === 'error' ? 'bg-rose-950/95 text-rose-200 border-rose-800/80' :
           toastMessage.type === 'info' ? 'bg-stone-900/95 text-amber-300 border-amber-600/60' :
           'bg-stone-900/95 text-emerald-300 border-emerald-800/60'
@@ -1703,6 +2139,14 @@ export default function App() {
             <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
           )}
           <span className="truncate">{toastMessage.text}</span>
+          <button
+            type="button"
+            onClick={() => setToastMessage(null)}
+            className="p-0.5 rounded-md text-stone-400 hover:text-white hover:bg-white/10 transition shrink-0 cursor-pointer"
+            aria-label="닫기"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
         </div>
       )}
     </div>

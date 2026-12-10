@@ -89,6 +89,7 @@ export default defineConfig(({ command }) => {
           ],
         },
         workbox: {
+          importScripts: ['sw-auto-diary.js'],
           cleanupOutdatedCaches: true,
           clientsClaim: true,
           skipWaiting: true,

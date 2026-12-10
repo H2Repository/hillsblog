@@ -147,7 +147,8 @@ export const DiaryEditorModal: React.FC<DiaryEditorModalProps> = ({
   // Photos State
   const [photos, setPhotos] = useState<TravelPhoto[]>([]);
   const [isCompressingPhotos, setIsCompressingPhotos] = useState(false);
-  const [compressionNote, setCompressionNote] = useState<string | null>(null);
+  const [compressionNote, setCompressionNote] = useState<{ text: string; isError: boolean } | null>(null);
+  const compressionNoteTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
 
@@ -171,9 +172,21 @@ export const DiaryEditorModal: React.FC<DiaryEditorModalProps> = ({
   const miniMapRef = useRef<L.Map | null>(null);
   const miniMarkerRef = useRef<L.Marker | null>(null);
 
+  useEffect(() => {
+    return () => {
+      if (compressionNoteTimerRef.current) {
+        clearTimeout(compressionNoteTimerRef.current);
+      }
+    };
+  }, []);
+
   // Clean Reset Form Handler
   const resetForm = () => {
     const now = new Date();
+    if (compressionNoteTimerRef.current) {
+      clearTimeout(compressionNoteTimerRef.current);
+      compressionNoteTimerRef.current = null;
+    }
     setTitle('');
     setContent('');
     setDate(getTodayDateString());
@@ -434,19 +447,36 @@ export const DiaryEditorModal: React.FC<DiaryEditorModalProps> = ({
   };
 
   // Handle Photo Upload: Limits photo size to 3MB (최대 3메가 제한) and optimizes resolution up to 2K
-  const handlePhotoFiles = async (files: FileList | null) => {
-    if (!files || files.length === 0) return;
+  const handlePhotoFiles = async (filesInput: File[] | FileList | null) => {
+    const fileArray = filesInput ? Array.from(filesInput) : [];
+    if (fileArray.length === 0) return;
+
+    if (compressionNoteTimerRef.current) {
+      clearTimeout(compressionNoteTimerRef.current);
+      compressionNoteTimerRef.current = null;
+    }
+    setFormError(null);
     setIsCompressingPhotos(true);
 
-    const fileArray = Array.from(files);
+    let successCount = 0;
+    let lastSuccessSummary = '';
+    const errors: string[] = [];
+
     for (let i = 0; i < fileArray.length; i++) {
       const file = fileArray[i];
       try {
-        setCompressionNote(`사진 최적화 중 (최대 3MB 지원, ${i + 1}/${fileArray.length})...`);
+        setCompressionNote({
+          text: `사진 최적화 중 (최대 3MB 지원, ${i + 1}/${fileArray.length})...`,
+          isError: false,
+        });
         const result = await compressPhotoToHd(file);
+        if (!result.dataUrl || !result.dataUrl.startsWith('data:image/')) {
+          throw new Error('변환된 이미지 데이터가 올바르지 않습니다.');
+        }
+
         setPhotos((prev) => {
           const newPhoto: TravelPhoto = {
-            id: `photo-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            id: `photo-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 6)}`,
             url: result.dataUrl,
             caption: '',
             timestamp: new Date().toISOString(),
@@ -455,20 +485,33 @@ export const DiaryEditorModal: React.FC<DiaryEditorModalProps> = ({
           return [...prev, newPhoto];
         });
 
+        successCount++;
         const sizeKb = Math.round(result.sizeBytes / 1024);
-        setCompressionNote(
-          `사진 최적화 완료 (${result.width}×${result.height}px, ${sizeKb}KB / 최대 3MB 이내)`
-        );
-      } catch (err) {
+        lastSuccessSummary = `사진 ${successCount}장 최적화 완료 (${result.width}×${result.height}px, ${sizeKb}KB / 최대 3MB 이내)`;
+      } catch (err: any) {
         console.error('Failed to compress photo:', err);
-        setCompressionNote('사진 처리 중 오류가 발생했습니다.');
+        const msg = err instanceof Error && err.message ? err.message : '사진 처리 중 오류가 발생했습니다.';
+        errors.push(msg);
       }
     }
 
-    setTimeout(() => {
-      setIsCompressingPhotos(false);
+    setIsCompressingPhotos(false);
+
+    if (errors.length > 0) {
+      const detail =
+        errors.length === fileArray.length
+          ? `사진 등록 실패: ${errors[0]}`
+          : `${successCount}장 추가 완료, ${errors.length}장 실패 (${errors[0]})`;
+      setCompressionNote({ text: detail, isError: true });
+    } else if (successCount > 0) {
+      setCompressionNote({ text: lastSuccessSummary, isError: false });
+      compressionNoteTimerRef.current = setTimeout(() => {
+        setCompressionNote(null);
+        compressionNoteTimerRef.current = null;
+      }, 3500);
+    } else {
       setCompressionNote(null);
-    }, 3500);
+    }
   };
 
   const handleAddSamplePhoto = (sample: { url: string; caption: string }) => {
@@ -559,6 +602,10 @@ export const DiaryEditorModal: React.FC<DiaryEditorModalProps> = ({
     if (isSaving || isSubmittingRef.current) return;
     setFormError(null);
 
+    if (isCompressingPhotos) {
+      setFormError('사진을 최적화하는 중입니다. 잠시 후 다시 눌러주세요.');
+      return;
+    }
     if (!title.trim()) {
       setFormError('일기 제목을 입력해주세요.');
       return;
@@ -631,8 +678,9 @@ export const DiaryEditorModal: React.FC<DiaryEditorModalProps> = ({
       } else {
         setFormError('일기 저장 중 오류가 발생했습니다. 다시 시도해주세요.');
       }
-    } catch {
-      setFormError('일기 저장 중 오류가 발생했습니다. 다시 시도해주세요.');
+    } catch (err: any) {
+      const msg = err instanceof Error && err.message ? err.message : '일기 저장 중 오류가 발생했습니다. 다시 시도해주세요.';
+      setFormError(msg);
     } finally {
       isSubmittingRef.current = false;
       setIsSaving(false);
@@ -642,8 +690,8 @@ export const DiaryEditorModal: React.FC<DiaryEditorModalProps> = ({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto bg-stone-950/70 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4">
-      <div className="relative w-full max-w-4xl bg-white rounded-2xl shadow-2xl border border-stone-200 overflow-hidden my-auto max-h-[95dvh] flex flex-col">
+    <div className="fixed inset-0 z-50 overflow-y-auto bg-stone-950/75 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4">
+      <div className="relative w-full max-w-4xl bg-white dark:bg-stone-900 text-stone-900 dark:text-stone-100 rounded-2xl shadow-2xl border border-stone-200 dark:border-stone-800 overflow-hidden my-auto max-h-[95dvh] flex flex-col">
         {/* Header */}
         <div className="px-3.5 sm:px-6 py-3 sm:py-4 bg-stone-900 text-white flex items-center justify-between border-b border-stone-800 gap-2">
           <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
@@ -717,11 +765,11 @@ export const DiaryEditorModal: React.FC<DiaryEditorModalProps> = ({
         {/* Scrollable Form Body */}
         <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-3.5 sm:p-6 space-y-5 sm:space-y-6">
           {/* SECTION 1: Real-time Location & Map Integration */}
-          <div className="bg-amber-50/50 rounded-xl p-3.5 sm:p-5 border border-amber-200/80">
+          <div className="bg-amber-50/50 dark:bg-amber-950/20 rounded-xl p-3.5 sm:p-5 border border-amber-200/80 dark:border-amber-900/50">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
               <div className="flex items-center gap-2">
-                <MapPin className="w-5 h-5 text-amber-700 shrink-0" />
-                <h3 className="text-sm font-bold text-stone-900">
+                <MapPin className="w-5 h-5 text-amber-700 dark:text-amber-400 shrink-0" />
+                <h3 className="text-sm font-bold text-stone-900 dark:text-stone-100">
                   실시간 위치 연동 & 여행지 지정
                 </h3>
               </div>
@@ -744,7 +792,7 @@ export const DiaryEditorModal: React.FC<DiaryEditorModalProps> = ({
             </div>
 
             {gpsMessage && (
-              <div className="mb-3 text-xs px-3 py-1.5 rounded bg-stone-900 text-stone-200 flex items-center gap-1.5">
+              <div className="mb-3 text-xs px-3 py-1.5 rounded bg-stone-900 dark:bg-stone-800 text-stone-200 flex items-center gap-1.5">
                 <Sparkles className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                 <span className="truncate">{gpsMessage}</span>
               </div>
@@ -753,7 +801,7 @@ export const DiaryEditorModal: React.FC<DiaryEditorModalProps> = ({
             {/* Location Inputs & Interactive Mini Map Grid */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
               {/* Mini Map */}
-              <div className="lg:col-span-5 h-44 sm:h-48 rounded-xl overflow-hidden border border-stone-300 relative">
+              <div className="lg:col-span-5 h-44 sm:h-48 rounded-xl overflow-hidden border border-stone-300 dark:border-stone-700 relative">
                 <div ref={miniMapContainerRef} className="w-full h-full" />
                 <div className="absolute bottom-1.5 left-1.5 bg-stone-900/80 text-white text-[10px] px-2 py-0.5 rounded shadow pointer-events-none">
                   지도를 클릭하거나 핀을 드래그하여 위치 변경
@@ -763,7 +811,7 @@ export const DiaryEditorModal: React.FC<DiaryEditorModalProps> = ({
               {/* Location Text Details */}
               <div className="lg:col-span-7 space-y-2.5">
                 <div>
-                  <label className="block text-xs font-medium text-stone-700 mb-1">
+                  <label className="block text-xs font-medium text-stone-700 dark:text-stone-300 mb-1">
                     지역 명칭
                   </label>
                   <input
@@ -771,12 +819,12 @@ export const DiaryEditorModal: React.FC<DiaryEditorModalProps> = ({
                     value={location.region}
                     onChange={(e) => setLocation({ ...location, region: e.target.value })}
                     placeholder="예: TP. Thanh Hóa, Quận Hoàn Kiếm, Hà Nội, 경기도 수원시"
-                    className="w-full px-3 py-2 text-xs sm:text-sm rounded-lg border border-stone-300 bg-white focus:outline-none focus:ring-2 focus:ring-amber-500/50"
+                    className="w-full px-3 py-2 text-xs sm:text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-950 text-stone-900 dark:text-stone-100 placeholder:text-stone-400 dark:placeholder:text-stone-500 focus:outline-none focus:ring-2 focus:ring-amber-500/50"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-medium text-stone-700 mb-1">
+                  <label className="block text-xs font-medium text-stone-700 dark:text-stone-300 mb-1">
                     상세 주소
                   </label>
                   <input
@@ -784,13 +832,13 @@ export const DiaryEditorModal: React.FC<DiaryEditorModalProps> = ({
                     value={location.address}
                     onChange={(e) => setLocation({ ...location, address: e.target.value })}
                     placeholder="예: Đường Hồ Xuân Hương, Phố Lý Quốc Sư, 만석로"
-                    className="w-full px-3 py-2 text-xs sm:text-sm rounded-lg border border-stone-300 bg-white focus:outline-none focus:ring-2 focus:ring-amber-500/50"
+                    className="w-full px-3 py-2 text-xs sm:text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-950 text-stone-900 dark:text-stone-100 placeholder:text-stone-400 dark:placeholder:text-stone-500 focus:outline-none focus:ring-2 focus:ring-amber-500/50"
                   />
                 </div>
 
                 <div className="flex gap-2">
                   <div className="flex-1 min-w-0">
-                    <label className="block text-xs font-medium text-stone-700 mb-1">
+                    <label className="block text-xs font-medium text-stone-700 dark:text-stone-300 mb-1">
                       구체적 여행 포인트 / 명소
                     </label>
                     <input
@@ -798,32 +846,32 @@ export const DiaryEditorModal: React.FC<DiaryEditorModalProps> = ({
                       value={location.landmark || ''}
                       onChange={(e) => setLocation({ ...location, landmark: e.target.value })}
                       placeholder="예: Nhà thờ Lớn Hà Nội, Cầu Hữu Nghị, Cảng HKQT Nội Bài"
-                      className="w-full px-3 py-2 text-xs sm:text-sm rounded-lg border border-stone-300 bg-white focus:outline-none focus:ring-2 focus:ring-amber-500/50"
+                      className="w-full px-3 py-2 text-xs sm:text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-950 text-stone-900 dark:text-stone-100 placeholder:text-stone-400 dark:placeholder:text-stone-500 focus:outline-none focus:ring-2 focus:ring-amber-500/50"
                     />
                   </div>
                   <div className="w-full sm:w-auto flex-1">
-                    <label className="block text-xs font-medium text-stone-700 mb-1">
+                    <label className="block text-xs font-medium text-stone-700 dark:text-stone-300 mb-1">
                       좌표 (위도, 경도)
                     </label>
                     <div className="flex gap-1">
                       <div className="relative flex-1">
-                        <span className="absolute left-2 top-1/2 -translate-y-1/2 text-[9px] font-bold text-stone-400">LAT</span>
+                        <span className="absolute left-2 top-1/2 -translate-y-1/2 text-[9px] font-bold text-stone-400 dark:text-stone-500">LAT</span>
                         <input
                           type="number"
                           step="0.000001"
                           value={location.lat}
                           onChange={(e) => handleManualCoordChange('lat', e.target.value)}
-                          className="w-full pl-8 pr-2 py-2 text-[11px] rounded-lg border border-stone-300 bg-white focus:ring-2 focus:ring-amber-500/50"
+                          className="w-full pl-8 pr-2 py-2 text-[11px] rounded-lg border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-950 text-stone-900 dark:text-stone-100 focus:ring-2 focus:ring-amber-500/50"
                         />
                       </div>
                       <div className="relative flex-1">
-                        <span className="absolute left-2 top-1/2 -translate-y-1/2 text-[9px] font-bold text-stone-400">LNG</span>
+                        <span className="absolute left-2 top-1/2 -translate-y-1/2 text-[9px] font-bold text-stone-400 dark:text-stone-500">LNG</span>
                         <input
                           type="number"
                           step="0.000001"
                           value={location.lng}
                           onChange={(e) => handleManualCoordChange('lng', e.target.value)}
-                          className="w-full pl-8 pr-2 py-2 text-[11px] rounded-lg border border-stone-300 bg-white focus:ring-2 focus:ring-amber-500/50"
+                          className="w-full pl-8 pr-2 py-2 text-[11px] rounded-lg border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-950 text-stone-900 dark:text-stone-100 focus:ring-2 focus:ring-amber-500/50"
                         />
                       </div>
                     </div>
@@ -832,14 +880,14 @@ export const DiaryEditorModal: React.FC<DiaryEditorModalProps> = ({
 
                 {/* Popular Presets */}
                 <div className="pt-1">
-                  <span className="text-[11px] text-stone-500 mr-1.5">추천 코스:</span>
+                  <span className="text-[11px] text-stone-500 dark:text-stone-400 mr-1.5">추천 코스:</span>
                   <div className="inline-flex flex-wrap gap-1">
                     {POPULAR_SOLO_DESTINATIONS.map((dest) => (
                       <button
                         key={dest.region}
                         type="button"
                         onClick={() => handleSelectPresetDestination(dest)}
-                        className="text-[10px] px-2 py-0.5 rounded bg-white hover:bg-amber-100 text-stone-700 border border-stone-200 transition"
+                        className="text-[10px] px-2 py-0.5 rounded bg-white dark:bg-stone-800 hover:bg-amber-100 dark:hover:bg-amber-900/40 text-stone-700 dark:text-stone-300 border border-stone-200 dark:border-stone-700 transition"
                       >
                         {dest.region}
                       </button>
@@ -848,34 +896,34 @@ export const DiaryEditorModal: React.FC<DiaryEditorModalProps> = ({
                 </div>
 
                 {/* Include / Exclude in Cumulative Riding Distance Setting */}
-                <div className="pt-2.5 border-t border-amber-200/80">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-white/90 p-2.5 rounded-xl border border-amber-200/90 shadow-2xs">
+                <div className="pt-2.5 border-t border-amber-200/80 dark:border-amber-900/50">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-white/90 dark:bg-stone-900/90 p-2.5 rounded-xl border border-amber-200/90 dark:border-amber-900/50 shadow-2xs">
                     <div>
                       <div className="flex items-center gap-1.5">
-                        <span className="text-xs font-bold text-stone-900">🚴 누적 주행거리 계산</span>
+                        <span className="text-xs font-bold text-stone-900 dark:text-stone-100">🚴 누적 주행거리 계산</span>
                         <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${
                           location.includeInDistance !== false
-                            ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
-                            : 'bg-stone-200 text-stone-700 border border-stone-300'
+                            ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800'
+                            : 'bg-stone-200 dark:bg-stone-800 text-stone-700 dark:text-stone-300 border border-stone-300 dark:border-stone-700'
                         }`}>
                           {location.includeInDistance !== false ? '✓ 포함' : '✕ 제외'}
                         </span>
                       </div>
-                      <p className="text-[11px] text-stone-500 mt-0.5">
+                      <p className="text-[11px] text-stone-500 dark:text-stone-400 mt-0.5">
                         {location.includeInDistance !== false
                           ? '이 위치까지의 자전거 이동 거리가 총 누적 주행거리에 합산됩니다.'
                           : '경유지나 대중교통 이동, 단순 체크인으로 누적 주행거리 합산에서 제외됩니다.'}
                       </p>
                     </div>
 
-                    <div className="inline-flex rounded-lg border border-stone-300 bg-stone-100 p-0.5 shrink-0 self-start sm:self-center">
+                    <div className="inline-flex rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-100 dark:bg-stone-800 p-0.5 shrink-0 self-start sm:self-center">
                       <button
                         type="button"
                         onClick={() => setLocation((prev) => ({ ...prev, includeInDistance: true }))}
                         className={`px-3 py-1.5 text-xs rounded-md font-bold transition cursor-pointer ${
                           location.includeInDistance !== false
                             ? 'bg-amber-600 text-white shadow-sm'
-                            : 'text-stone-600 hover:text-stone-900'
+                            : 'text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-200'
                         }`}
                       >
                         포함
@@ -885,8 +933,8 @@ export const DiaryEditorModal: React.FC<DiaryEditorModalProps> = ({
                         onClick={() => setLocation((prev) => ({ ...prev, includeInDistance: false }))}
                         className={`px-3 py-1.5 text-xs rounded-md font-bold transition cursor-pointer ${
                           location.includeInDistance === false
-                            ? 'bg-stone-800 text-white shadow-sm'
-                            : 'text-stone-600 hover:text-stone-900'
+                            ? 'bg-stone-800 dark:bg-stone-700 text-white shadow-sm'
+                            : 'text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-200'
                         }`}
                       >
                         제외
@@ -903,12 +951,12 @@ export const DiaryEditorModal: React.FC<DiaryEditorModalProps> = ({
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div>
                 <div className="flex items-center gap-2">
-                  <Camera className="w-5 h-5 text-amber-700" />
-                  <h3 className="text-sm font-bold text-stone-900">
+                  <Camera className="w-5 h-5 text-amber-700 dark:text-amber-400" />
+                  <h3 className="text-sm font-bold text-stone-900 dark:text-stone-100">
                     여행 사진 연동 ({photos.length}장)
                   </h3>
                 </div>
-                <p className="text-[11px] text-stone-500 mt-0.5">
+                <p className="text-[11px] text-stone-500 dark:text-stone-400 mt-0.5">
                   사진 용량은 장당 최대 3MB까지 자동 최적화되며, 여러 장의 사진도 안전하게 저장 및 업로드됩니다.
                 </p>
               </div>
@@ -923,10 +971,13 @@ export const DiaryEditorModal: React.FC<DiaryEditorModalProps> = ({
                     ref={cameraInputRef}
                     type="file"
                     onChange={(e) => {
-                      handlePhotoFiles(e.target.files);
-                      e.target.value = '';
+                      const inputEl = e.currentTarget;
+                      const selected: File[] = inputEl.files ? Array.from(inputEl.files) : [];
+                      handlePhotoFiles(selected).finally(() => {
+                        inputEl.value = '';
+                      });
                     }}
-                    accept="image/*"
+                    accept="image/*,.heic,.heif"
                     capture="environment"
                     className="sr-only"
                     name="cameraInput"
@@ -941,10 +992,13 @@ export const DiaryEditorModal: React.FC<DiaryEditorModalProps> = ({
                     ref={fileInputRef}
                     type="file"
                     onChange={(e) => {
-                      handlePhotoFiles(e.target.files);
-                      e.target.value = '';
+                      const inputEl = e.currentTarget;
+                      const selected: File[] = inputEl.files ? Array.from(inputEl.files) : [];
+                      handlePhotoFiles(selected).finally(() => {
+                        inputEl.value = '';
+                      });
                     }}
-                    accept="image/*"
+                    accept="image/*,.heic,.heif,.webp,.png,.jpg,.jpeg"
                     multiple
                     className="sr-only"
                     name="photoInput"
@@ -957,13 +1011,21 @@ export const DiaryEditorModal: React.FC<DiaryEditorModalProps> = ({
 
             {/* Compression Progress Notification */}
             {compressionNote && (
-              <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 font-medium animate-fadeIn">
+              <div
+                className={`flex items-center gap-2 px-3 py-2 rounded-xl border text-xs font-medium animate-fadeIn ${
+                  compressionNote.isError
+                    ? 'bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800/60 text-rose-800 dark:text-rose-200'
+                    : 'bg-amber-50 dark:bg-amber-950/35 border-amber-200 dark:border-amber-800/60 text-amber-900 dark:text-amber-200'
+                }`}
+              >
                 {isCompressingPhotos ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-600 shrink-0" />
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-600 dark:text-amber-400 shrink-0" />
+                ) : compressionNote.isError ? (
+                  <AlertCircle className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400 shrink-0" />
                 ) : (
-                  <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                  <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
                 )}
-                <span>{compressionNote}</span>
+                <span>{compressionNote.text}</span>
               </div>
             )}
 
@@ -973,7 +1035,7 @@ export const DiaryEditorModal: React.FC<DiaryEditorModalProps> = ({
                 {photos.map((photo) => (
                   <div
                     key={photo.id}
-                    className="group relative rounded-xl overflow-hidden border border-stone-200 bg-stone-100 flex flex-col"
+                    className="group relative rounded-xl overflow-hidden border border-stone-200 dark:border-stone-700 bg-stone-100 dark:bg-stone-800 flex flex-col"
                   >
                     <div className="relative h-28 w-full">
                       <EditorPhotoThumb src={photo.thumbnailUrl || photo.url} />
@@ -992,19 +1054,19 @@ export const DiaryEditorModal: React.FC<DiaryEditorModalProps> = ({
                       </button>
                     </div>
 
-                    <div className="p-2 space-y-1.5 bg-white flex-1 flex flex-col justify-between">
+                    <div className="p-2 space-y-1.5 bg-white dark:bg-stone-900 flex-1 flex flex-col justify-between">
                       <input
                         type="text"
                         value={photo.caption || ''}
                         onChange={(e) => handleUpdateCaption(photo.id, e.target.value)}
                         placeholder="사진 설명 입력..."
-                        className="w-full text-xs px-2 py-1 rounded border border-stone-200 focus:outline-none focus:ring-1 focus:ring-amber-500"
+                        className="w-full text-xs px-2 py-1 rounded border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-950 text-stone-900 dark:text-stone-100 placeholder:text-stone-400 dark:placeholder:text-stone-500 focus:outline-none focus:ring-1 focus:ring-amber-500"
                       />
                       {!photo.isCover && (
                         <button
                           type="button"
                           onClick={() => handleSetCoverPhoto(photo.id)}
-                          className="text-[10px] text-stone-500 hover:text-amber-700 font-medium text-left"
+                          className="text-[10px] text-stone-500 dark:text-stone-400 hover:text-amber-700 dark:hover:text-amber-400 font-medium text-left"
                         >
                           ⭐️ 대표 사진으로 설정
                         </button>
@@ -1014,27 +1076,27 @@ export const DiaryEditorModal: React.FC<DiaryEditorModalProps> = ({
                 ))}
               </div>
             ) : (
-              <div className="border-2 border-dashed border-stone-300 rounded-xl p-6 text-center bg-stone-50/50">
-                <ImageIcon className="w-8 h-8 mx-auto text-stone-400 mb-2" />
-                <p className="text-xs text-stone-600 font-medium">
+              <div className="border-2 border-dashed border-stone-300 dark:border-stone-700 rounded-xl p-6 text-center bg-stone-50/50 dark:bg-stone-950/50">
+                <ImageIcon className="w-8 h-8 mx-auto text-stone-400 dark:text-stone-500 mb-2" />
+                <p className="text-xs text-stone-600 dark:text-stone-400 font-medium">
                   여행 중 촬영한 사진을 업로드하거나 실시간 카메라로 바로 담아보세요.
                 </p>
                 <div className="mt-3 flex items-center justify-center gap-2">
                   <button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
-                    className="px-3 py-1.5 rounded-lg bg-stone-200 hover:bg-stone-300 text-stone-800 text-xs font-medium transition"
+                    className="px-3 py-1.5 rounded-lg bg-stone-200 dark:bg-stone-800 hover:bg-stone-300 dark:hover:bg-stone-700 text-stone-800 dark:text-stone-200 text-xs font-medium transition"
                   >
                     사진 파일 선택
                   </button>
-                  <span className="text-xs text-stone-400">또는</span>
+                  <span className="text-xs text-stone-400 dark:text-stone-500">또는</span>
                   <div className="flex gap-1">
                     {SAMPLE_TRAVEL_PHOTOS.slice(0, 2).map((s, idx) => (
                       <button
                         key={idx}
                         type="button"
                         onClick={() => handleAddSamplePhoto(s)}
-                        className="text-[11px] px-2 py-1 rounded bg-amber-100 hover:bg-amber-200 text-amber-900 transition"
+                        className="text-[11px] px-2 py-1 rounded bg-amber-100 dark:bg-amber-950/60 hover:bg-amber-200 dark:hover:bg-amber-900/60 text-amber-900 dark:text-amber-300 transition"
                       >
                         샘플 사진 {idx + 1} 추가
                       </button>
@@ -1048,33 +1110,33 @@ export const DiaryEditorModal: React.FC<DiaryEditorModalProps> = ({
           {/* SECTION 3: Date, Time, Weather, Rating */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             <div>
-              <label className="block text-xs font-medium text-stone-700 mb-1 flex items-center gap-1">
-                <Calendar className="w-3.5 h-3.5 text-stone-500" />
+              <label className="block text-xs font-medium text-stone-700 dark:text-stone-300 mb-1 flex items-center gap-1">
+                <Calendar className="w-3.5 h-3.5 text-stone-500 dark:text-stone-400" />
                 <span>날짜</span>
               </label>
               <input
                 type="date"
                 value={date}
                 onChange={(e) => setDate(e.target.value)}
-                className="w-full px-3 py-2 text-xs sm:text-sm rounded-lg border border-stone-300 bg-white"
+                className="w-full px-3 py-2 text-xs sm:text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-950 text-stone-900 dark:text-stone-100"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-stone-700 mb-1 flex items-center gap-1">
-                <Clock className="w-3.5 h-3.5 text-stone-500" />
+              <label className="block text-xs font-medium text-stone-700 dark:text-stone-300 mb-1 flex items-center gap-1">
+                <Clock className="w-3.5 h-3.5 text-stone-500 dark:text-stone-400" />
                 <span>시간</span>
               </label>
               <input
                 type="time"
                 value={time}
                 onChange={(e) => setTime(e.target.value)}
-                className="w-full px-3 py-2 text-xs sm:text-sm rounded-lg border border-stone-300 bg-white"
+                className="w-full px-3 py-2 text-xs sm:text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-950 text-stone-900 dark:text-stone-100"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-stone-700 mb-1">
+              <label className="block text-xs font-medium text-stone-700 dark:text-stone-300 mb-1">
                 날씨
               </label>
               <div className="flex items-center gap-1">
@@ -1093,7 +1155,7 @@ export const DiaryEditorModal: React.FC<DiaryEditorModalProps> = ({
                     className={`flex-1 p-2 rounded-lg border flex flex-col items-center gap-0.5 text-[10px] transition ${
                       weather === type
                         ? 'bg-amber-600 text-white border-amber-600 font-bold'
-                        : 'bg-white text-stone-600 border-stone-200 hover:bg-stone-50'
+                        : 'bg-white dark:bg-stone-950 text-stone-600 dark:text-stone-400 border-stone-200 dark:border-stone-700 hover:bg-stone-50 dark:hover:bg-stone-800'
                     }`}
                   >
                     <Icon className="w-3.5 h-3.5" />
@@ -1104,22 +1166,22 @@ export const DiaryEditorModal: React.FC<DiaryEditorModalProps> = ({
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-stone-700 mb-1">
+              <label className="block text-xs font-medium text-stone-700 dark:text-stone-300 mb-1">
                 만족도 별점
               </label>
-              <div className="flex items-center h-10 px-2 rounded-lg border border-stone-300 bg-white gap-1">
+              <div className="flex items-center h-10 px-2 rounded-lg border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-950 gap-1">
                 {[1, 2, 3, 4, 5].map((star) => (
                   <button
                     key={star}
                     type="button"
                     onClick={() => setRating(star)}
-                    className="p-1 text-stone-300 hover:scale-110 transition"
+                    className="p-1 text-stone-300 dark:text-stone-600 hover:scale-110 transition"
                   >
                     <Star
                       className={`w-5 h-5 ${
                         star <= rating
                           ? 'text-amber-500 fill-amber-500'
-                          : 'text-stone-300'
+                          : 'text-stone-300 dark:text-stone-600'
                       }`}
                     />
                   </button>
@@ -1131,7 +1193,7 @@ export const DiaryEditorModal: React.FC<DiaryEditorModalProps> = ({
           {/* SECTION 4: Title & Story Content */}
           <div className="space-y-3">
             <div>
-              <label className="block text-xs font-medium text-stone-700 mb-1">
+              <label className="block text-xs font-medium text-stone-700 dark:text-stone-300 mb-1">
                 일기 제목
               </label>
               <input
@@ -1139,16 +1201,16 @@ export const DiaryEditorModal: React.FC<DiaryEditorModalProps> = ({
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder="오늘의 여정을 한 문장으로 표현해보세요 (예: 고요한 바닷가 골목길에서 마주친 작은 위로)"
-                className="w-full px-4 py-2.5 text-sm font-semibold rounded-xl border border-stone-300 focus:outline-none focus:ring-2 focus:ring-amber-500/50"
+                className="w-full px-4 py-2.5 text-sm font-semibold rounded-xl border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-950 text-stone-900 dark:text-stone-100 placeholder:text-stone-400 dark:placeholder:text-stone-500 focus:outline-none focus:ring-2 focus:ring-amber-500/50"
               />
             </div>
 
             <div>
               <div className="flex items-center justify-between mb-1">
-                <label className="block text-xs font-medium text-stone-700">
+                <label className="block text-xs font-medium text-stone-700 dark:text-stone-300">
                   나홀로 여행 일기 이야기
                 </label>
-                <span className="text-[11px] text-stone-400">
+                <span className="text-[11px] text-stone-400 dark:text-stone-500">
                   {content.length}자
                 </span>
               </div>
@@ -1157,23 +1219,23 @@ export const DiaryEditorModal: React.FC<DiaryEditorModalProps> = ({
                 onChange={(e) => setContent(e.target.value)}
                 rows={5}
                 placeholder="혼자 여행하며 보고 느낀 점, 길 위에서의 생각, 마주친 풍경과 사람들, 나 자신과의 대화를 자유롭게 기록해보세요..."
-                className="w-full px-4 py-3 text-sm rounded-xl border border-stone-300 focus:outline-none focus:ring-2 focus:ring-amber-500/50 leading-relaxed font-sans"
+                className="w-full px-4 py-3 text-sm rounded-xl border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-950 text-stone-900 dark:text-stone-100 placeholder:text-stone-400 dark:placeholder:text-stone-500 focus:outline-none focus:ring-2 focus:ring-amber-500/50 leading-relaxed font-sans"
               />
             </div>
           </div>
 
           {/* SECTION 5: Regional Insights for Travelers */}
-          <div className="bg-stone-50 rounded-xl p-4 sm:p-5 border border-stone-200 space-y-3">
+          <div className="bg-stone-50 dark:bg-stone-950/60 rounded-xl p-4 sm:p-5 border border-stone-200 dark:border-stone-800 space-y-3">
             <div className="flex items-center gap-2">
-              <Sparkles className="w-4 h-4 text-amber-600" />
-              <h4 className="text-xs font-bold text-stone-900 uppercase tracking-wider">
+              <Sparkles className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+              <h4 className="text-xs font-bold text-stone-900 dark:text-stone-100 uppercase tracking-wider">
                 코스 정보 & 여행자 맞춤 팁 (Route Guide)
               </h4>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               <div>
-                <label className="block text-[11px] font-medium text-stone-600 mb-1">
+                <label className="block text-[11px] font-medium text-stone-600 dark:text-stone-400 mb-1">
                   여행 추천 이유 & 코스 특징
                 </label>
                 <input
@@ -1181,12 +1243,12 @@ export const DiaryEditorModal: React.FC<DiaryEditorModalProps> = ({
                   value={recommendedForSolo}
                   onChange={(e) => setRecommendedForSolo(e.target.value)}
                   placeholder="예: 완만한 경사로와 전용 도로 완비, 호수/해안 파노라마 뷰"
-                  className="w-full px-3 py-1.5 text-xs rounded-lg border border-stone-300 bg-white"
+                  className="w-full px-3 py-1.5 text-xs rounded-lg border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-900 text-stone-900 dark:text-stone-100 placeholder:text-stone-400 dark:placeholder:text-stone-500"
                 />
               </div>
 
               <div>
-                <label className="block text-[11px] font-medium text-stone-600 mb-1">
+                <label className="block text-[11px] font-medium text-stone-600 dark:text-stone-400 mb-1">
                   라이더 추천 보급식 / 로컬 카페
                 </label>
                 <input
@@ -1194,12 +1256,12 @@ export const DiaryEditorModal: React.FC<DiaryEditorModalProps> = ({
                   value={localFood}
                   onChange={(e) => setLocalFood(e.target.value)}
                   placeholder="예: 갓 구운 와플, 지역 특산 과일 주스, 따뜻한 에스프레소"
-                  className="w-full px-3 py-1.5 text-xs rounded-lg border border-stone-300 bg-white"
+                  className="w-full px-3 py-1.5 text-xs rounded-lg border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-900 text-stone-900 dark:text-stone-100 placeholder:text-stone-400 dark:placeholder:text-stone-500"
                 />
               </div>
 
               <div>
-                <label className="block text-[11px] font-medium text-stone-600 mb-1">
+                <label className="block text-[11px] font-medium text-stone-600 dark:text-stone-400 mb-1">
                   코스 접근성 & 교통 팁
                 </label>
                 <input
@@ -1207,12 +1269,12 @@ export const DiaryEditorModal: React.FC<DiaryEditorModalProps> = ({
                   value={transportTip}
                   onChange={(e) => setTransportTip(e.target.value)}
                   placeholder="예: 인접 기차역에서 대여 및 열차 내 거치 가능"
-                  className="w-full px-3 py-1.5 text-xs rounded-lg border border-stone-300 bg-white"
+                  className="w-full px-3 py-1.5 text-xs rounded-lg border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-900 text-stone-900 dark:text-stone-100 placeholder:text-stone-400 dark:placeholder:text-stone-500"
                 />
               </div>
 
               <div>
-                <label className="block text-[11px] font-medium text-stone-600 mb-1">
+                <label className="block text-[11px] font-medium text-stone-600 dark:text-stone-400 mb-1">
                   여행 꿀팁
                 </label>
                 <input
@@ -1220,7 +1282,7 @@ export const DiaryEditorModal: React.FC<DiaryEditorModalProps> = ({
                   value={soloTravelTip}
                   onChange={(e) => setSoloTravelTip(e.target.value)}
                   placeholder="예: 일몰 30분 전 골든아워 진입 추천, 전조등/후미등 점등 필수"
-                  className="w-full px-3 py-1.5 text-xs rounded-lg border border-stone-300 bg-white"
+                  className="w-full px-3 py-1.5 text-xs rounded-lg border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-900 text-stone-900 dark:text-stone-100 placeholder:text-stone-400 dark:placeholder:text-stone-500"
                 />
               </div>
             </div>
@@ -1228,21 +1290,21 @@ export const DiaryEditorModal: React.FC<DiaryEditorModalProps> = ({
 
           {/* SECTION 6: Mood Tags */}
           <div>
-            <label className="block text-xs font-medium text-stone-700 mb-1.5 flex items-center gap-1">
-              <Tag className="w-3.5 h-3.5 text-stone-500" />
+            <label className="block text-xs font-medium text-stone-700 dark:text-stone-300 mb-1.5 flex items-center gap-1">
+              <Tag className="w-3.5 h-3.5 text-stone-500 dark:text-stone-400" />
               <span>여행 태그 & 무드</span>
             </label>
             <div className="flex flex-wrap items-center gap-1.5 mb-2">
               {moodTags.map((t) => (
                 <span
                   key={t}
-                  className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-full bg-amber-100 text-amber-900 border border-amber-200"
+                  className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-full bg-amber-100 dark:bg-amber-950/60 text-amber-900 dark:text-amber-300 border border-amber-200 dark:border-amber-800/60"
                 >
                   <span>{t}</span>
                   <button
                     type="button"
                     onClick={() => handleRemoveTag(t)}
-                    className="hover:text-rose-700"
+                    className="hover:text-rose-700 dark:hover:text-rose-400"
                   >
                     ×
                   </button>
@@ -1262,24 +1324,24 @@ export const DiaryEditorModal: React.FC<DiaryEditorModalProps> = ({
                   }
                 }}
                 placeholder="#태그 직접 입력 후 엔터"
-                className="px-3 py-1.5 text-xs rounded-lg border border-stone-300 flex-1 max-w-xs"
+                className="px-3 py-1.5 text-xs rounded-lg border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-950 text-stone-900 dark:text-stone-100 placeholder:text-stone-400 dark:placeholder:text-stone-500 flex-1 max-w-xs"
               />
               <button
                 type="button"
                 onClick={() => handleAddTag(tagInput)}
-                className="px-3 py-1.5 rounded-lg bg-stone-200 hover:bg-stone-300 text-xs font-medium text-stone-800"
+                className="px-3 py-1.5 rounded-lg bg-stone-200 dark:bg-stone-800 hover:bg-stone-300 dark:hover:bg-stone-700 text-xs font-medium text-stone-800 dark:text-stone-200"
               >
                 추가
               </button>
 
               <div className="hidden sm:flex items-center gap-1 ml-2">
-                <span className="text-[11px] text-stone-400">추천:</span>
+                <span className="text-[11px] text-stone-400 dark:text-stone-500">추천:</span>
                 {PRESET_TAGS.slice(0, 4).map((pt) => (
                   <button
                     key={pt}
                     type="button"
                     onClick={() => handleAddTag(pt)}
-                    className="text-[10px] px-2 py-0.5 rounded bg-stone-100 text-stone-600 hover:bg-amber-50"
+                    className="text-[10px] px-2 py-0.5 rounded bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300 hover:bg-amber-50 dark:hover:bg-amber-950/50"
                   >
                     {pt}
                   </button>
@@ -1289,35 +1351,35 @@ export const DiaryEditorModal: React.FC<DiaryEditorModalProps> = ({
           </div>
 
           {formError && (
-            <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 font-semibold flex items-center gap-2">
-              <AlertCircle className="w-4 h-4 text-rose-500 shrink-0" />
+            <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 text-xs text-rose-700 dark:text-rose-300 font-semibold flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 text-rose-500 dark:text-rose-400 shrink-0" />
               <span>{formError}</span>
             </div>
           )}
 
           {/* Footer Buttons & 10MB Capacity Meter */}
-          <div className="pt-3 sm:pt-4 border-t border-stone-200 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+          <div className="pt-3 sm:pt-4 border-t border-stone-200 dark:border-stone-800 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto justify-between sm:justify-start">
               <button
                 id="btn-editor-reset-footer"
                 type="button"
                 onClick={handleResetForm}
-                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-stone-600 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition border border-stone-200 hover:border-rose-300 active:scale-95 cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-stone-600 dark:text-stone-300 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-xl transition border border-stone-200 dark:border-stone-700 hover:border-rose-300 dark:hover:border-rose-800 active:scale-95 cursor-pointer"
                 title="작성 중인 모든 입력 내용을 깨끗하게 초기화합니다"
               >
-                <RotateCcw className="w-3.5 h-3.5 text-stone-400" />
+                <RotateCcw className="w-3.5 h-3.5 text-stone-400 dark:text-stone-500" />
                 <span>
                   <span className="hidden sm:inline">내용 </span>초기화
                 </span>
               </button>
 
               {/* 30MB Capacity Meter & 3MB Photo limit */}
-              <div className="flex items-center gap-1.5 sm:gap-2 px-2 sm:px-2.5 py-1 rounded-lg bg-stone-100 border border-stone-200 text-[11px] sm:text-xs">
-                <span className="text-stone-500 text-[10px] sm:text-[11px]">용량:</span>
-                <span className={`font-mono text-[11px] sm:text-xs font-bold ${isOverLimit ? 'text-amber-600' : 'text-stone-700'}`}>
+              <div className="flex items-center gap-1.5 sm:gap-2 px-2 sm:px-2.5 py-1 rounded-lg bg-stone-100 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 text-[11px] sm:text-xs">
+                <span className="text-stone-500 dark:text-stone-400 text-[10px] sm:text-[11px]">용량:</span>
+                <span className={`font-mono text-[11px] sm:text-xs font-bold ${isOverLimit ? 'text-amber-600 dark:text-amber-400' : 'text-stone-700 dark:text-stone-200'}`}>
                   {formatBytes(currentPayloadBytes)} / 30MB
                 </span>
-                <div className="w-12 sm:w-16 h-1.5 rounded-full bg-stone-200 overflow-hidden hidden xs:block">
+                <div className="w-12 sm:w-16 h-1.5 rounded-full bg-stone-200 dark:bg-stone-700 overflow-hidden hidden xs:block">
                   <div
                     className={`h-full transition-all duration-300 ${
                       isOverLimit ? 'bg-amber-500' : currentPayloadBytes > 21_000_000 ? 'bg-amber-500' : 'bg-emerald-500'
@@ -1325,7 +1387,7 @@ export const DiaryEditorModal: React.FC<DiaryEditorModalProps> = ({
                     style={{ width: `${Math.min(100, (currentPayloadBytes / MAX_DIARY_PAYLOAD_BYTES) * 100)}%` }}
                   />
                 </div>
-                <span className="text-[10px] text-amber-700 font-semibold hidden md:inline-block bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200/60">
+                <span className="text-[10px] text-amber-700 dark:text-amber-300 font-semibold hidden md:inline-block bg-amber-50 dark:bg-amber-950/60 px-1.5 py-0.5 rounded border border-amber-200/60 dark:border-amber-800/60">
                   사진당 최대 3MB
                 </span>
               </div>
@@ -1335,7 +1397,7 @@ export const DiaryEditorModal: React.FC<DiaryEditorModalProps> = ({
               <button
                 type="button"
                 onClick={onClose}
-                className="flex-1 sm:flex-initial px-4 py-2 text-xs font-semibold text-stone-600 hover:text-stone-900 hover:bg-stone-100 rounded-xl transition cursor-pointer text-center justify-center"
+                className="flex-1 sm:flex-initial px-4 py-2 text-xs font-semibold text-stone-600 dark:text-stone-300 hover:text-stone-900 dark:hover:text-white hover:bg-stone-100 dark:hover:bg-stone-800 rounded-xl transition cursor-pointer text-center justify-center"
               >
                 취소
               </button>

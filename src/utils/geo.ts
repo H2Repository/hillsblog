@@ -7,20 +7,74 @@ export interface GpsResult {
   timestamp: number;
 }
 
+const LAST_KNOWN_GPS_KEY = 'hills_last_known_gps_v1';
+
+export function saveLastKnownGps(pos: GpsResult): void {
+  if (!pos || !Number.isFinite(pos.lat) || !Number.isFinite(pos.lng)) return;
+  try {
+    localStorage.setItem(
+      LAST_KNOWN_GPS_KEY,
+      JSON.stringify({
+        lat: pos.lat,
+        lng: pos.lng,
+        accuracy: Math.round(pos.accuracy || 50),
+        timestamp: Number(pos.timestamp) || Date.now(),
+      })
+    );
+  } catch {}
+}
+
+export function getLastKnownGps(maxAgeMs?: number): GpsResult | null {
+  try {
+    const raw = localStorage.getItem(LAST_KNOWN_GPS_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    const lat = Number(parsed?.lat);
+    const lng = Number(parsed?.lng);
+    const accuracy = Number(parsed?.accuracy);
+    const timestamp = Number(parsed?.timestamp);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+    if (maxAgeMs !== undefined && Number.isFinite(timestamp) && Date.now() - timestamp > maxAgeMs) {
+      return null;
+    }
+    return {
+      lat,
+      lng,
+      accuracy: Number.isFinite(accuracy) ? Math.round(accuracy) : 50,
+      timestamp: Number.isFinite(timestamp) ? timestamp : Date.now(),
+    };
+  } catch {
+    return null;
+  }
+}
+
 function requestPosition(options: PositionOptions): Promise<GpsResult> {
   return new Promise((resolve, reject) => {
     navigator.geolocation.getCurrentPosition(
       (position) => {
-        resolve({
+        const res: GpsResult = {
           lat: position.coords.latitude,
           lng: position.coords.longitude,
           accuracy: Math.round(position.coords.accuracy),
-          timestamp: position.timestamp,
-        });
+          timestamp: position.timestamp || Date.now(),
+        };
+        saveLastKnownGps(res);
+        resolve(res);
       },
       (error) => reject(error),
       options
     );
+  });
+}
+
+export async function getCurrentGpsPositionFast(timeoutMs: number = 4500): Promise<GpsResult> {
+  if (!('geolocation' in navigator)) {
+    throw new Error('이 브라우저에서는 위치 서비스를 지원하지 않습니다.');
+  }
+  return requestPosition({
+    enableHighAccuracy: false,
+    timeout: timeoutMs,
+    maximumAge: 120_000,
   });
 }
 

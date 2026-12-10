@@ -26,7 +26,7 @@ interface TravelMapViewProps {
 const MapSidebarThumb: React.FC<{ src: string; onError: () => void }> = ({ src, onError }) => {
   const displayUrl = useDisplayImageUrl(src, 140, 0.7);
   if (!displayUrl) {
-    return <div className="w-full h-full bg-stone-200 animate-pulse" />;
+    return <div className="w-full h-full bg-stone-200 dark:bg-stone-800 animate-pulse" />;
   }
   return (
     <img
@@ -203,18 +203,18 @@ export const TravelMapView: React.FC<TravelMapViewProps> = ({
       const popupContent = `
         <div style="font-family: inherit; min-width: 200px; max-width: 260px;">
           ${coverPhoto ? `<img id="${popupImgId}" src="" style="display: none; width: 100%; height: 110px; object-fit: cover; border-radius: 8px; margin-bottom: 8px;" />` : ''}
-          <div style="font-size: 11px; color: ${isIncluded ? '#d97706' : '#78716c'}; font-weight: 600; margin-bottom: 2px;">
+          <div class="${isIncluded ? 'travel-popup-meta-included' : 'travel-popup-meta-excluded'}" style="font-size: 11px; font-weight: 600; margin-bottom: 2px;">
             ${index + 1} • ${diary.date}
           </div>
-          <div style="font-size: 14px; font-weight: 700; color: #1c1917; margin-bottom: 4px; line-height: 1.3;">
+          <div class="travel-popup-title" style="font-size: 14px; font-weight: 700; margin-bottom: 4px; line-height: 1.3;">
             ${diary.title}
           </div>
-          <div style="font-size: 12px; color: #78716c; margin-bottom: 4px;">
+          <div class="travel-popup-region" style="font-size: 12px; margin-bottom: 4px;">
             📍 ${diary.location.region}
           </div>
           ${!isIncluded ? `
           <div style="margin-bottom: 6px;">
-            <span style="display: inline-block; font-size: 10px; color: #57534e; background: #f5f5f4; border: 1px solid #d6d3d1; padding: 2px 8px; border-radius: 9999px; font-weight: 600;">
+            <span class="travel-popup-excluded" style="display: inline-block; font-size: 10px; padding: 2px 8px; border-radius: 9999px; font-weight: 600;">
               🚫 누적 주행거리 제외 위치
             </span>
           </div>
@@ -359,7 +359,7 @@ export const TravelMapView: React.FC<TravelMapViewProps> = ({
   };
 
   return (
-    <div className="relative w-full h-[calc(100vh-140px)] min-h-[550px] bg-stone-100 flex flex-col md:flex-row overflow-hidden rounded-2xl border border-stone-300/80 shadow-lg">
+    <div className="relative w-full h-[calc(100vh-140px)] min-h-[550px] bg-stone-100 dark:bg-stone-950 flex flex-col md:flex-row overflow-hidden rounded-2xl border border-stone-300/80 dark:border-stone-800 shadow-lg">
       {/* Map Container */}
       <div className="relative flex-1 min-h-[280px] h-[56%] md:h-full w-full">
         <div ref={mapContainerRef} className="w-full h-full min-h-[280px] z-0" />
@@ -371,10 +371,10 @@ export const TravelMapView: React.FC<TravelMapViewProps> = ({
               id="btn-fit-all-route"
               type="button"
               onClick={handleFitAllRoute}
-              className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/95 hover:bg-white text-stone-800 text-[11px] font-semibold shadow-md hover:shadow-lg border border-stone-200 transition active:scale-95 cursor-pointer leading-tight"
+              className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/95 dark:bg-stone-900/95 hover:bg-white dark:hover:bg-stone-800 text-stone-800 dark:text-stone-100 text-[11px] font-semibold shadow-md hover:shadow-lg border border-stone-200 dark:border-stone-700 transition active:scale-95 cursor-pointer leading-tight"
               title="전체 여행 경로 한눈에 보기"
             >
-              <Layers className="w-3.5 h-3.5 text-amber-600" />
+              <Layers className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
               <span>전체 경로</span>
             </button>
 
@@ -383,12 +383,12 @@ export const TravelMapView: React.FC<TravelMapViewProps> = ({
               type="button"
               onClick={handleLocateMe}
               disabled={isLocating}
-              className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/95 hover:bg-white text-stone-800 text-[11px] font-semibold shadow-md hover:shadow-lg border border-stone-200 transition active:scale-95 cursor-pointer leading-tight"
+              className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/95 dark:bg-stone-900/95 hover:bg-white dark:hover:bg-stone-800 text-stone-800 dark:text-stone-100 text-[11px] font-semibold shadow-md hover:shadow-lg border border-stone-200 dark:border-stone-700 transition active:scale-95 cursor-pointer leading-tight"
             >
               {isLocating ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-600" />
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-600 dark:text-emerald-400" />
               ) : (
-                <Navigation className="w-3.5 h-3.5 text-emerald-600" />
+                <Navigation className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
               )}
               <span>{t('mapRealtimeLocation')}</span>
             </button>
@@ -403,36 +403,36 @@ export const TravelMapView: React.FC<TravelMapViewProps> = ({
       </div>
 
       {/* Side Travel Log Footprint Itinerary */}
-      <div className="w-full md:w-88 lg:w-96 h-[42%] md:h-full bg-white border-t md:border-t-0 md:border-l border-stone-200 flex flex-col z-10 shadow-lg">
-        <div className="p-2.5 sm:p-3 border-b border-stone-200/80 bg-stone-50/70 shrink-0">
-          <div className="rounded-xl border border-stone-200 bg-white px-2.5 sm:px-3 py-2 shadow-2xs flex items-center justify-between gap-2">
+      <div className="w-full md:w-88 lg:w-96 h-[42%] md:h-full bg-white dark:bg-stone-900 border-t md:border-t-0 md:border-l border-stone-200 dark:border-stone-800 flex flex-col z-10 shadow-lg">
+        <div className="p-2.5 sm:p-3 border-b border-stone-200/80 dark:border-stone-800 bg-stone-50/70 dark:bg-stone-950/60 shrink-0">
+          <div className="rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 px-2.5 sm:px-3 py-2 shadow-2xs flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
-              <div className="w-6 h-6 sm:w-7 sm:h-7 rounded-lg bg-amber-100 text-amber-700 flex items-center justify-center font-bold text-xs shrink-0">
+              <div className="w-6 h-6 sm:w-7 sm:h-7 rounded-lg bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300 flex items-center justify-center font-bold text-xs shrink-0">
                 👣
               </div>
               <div className="min-w-0 leading-tight space-y-0.5">
-                <h3 className="text-xs sm:text-sm font-bold text-stone-900 truncate">{t('mapTrailOrder')}</h3>
-                <p className="text-[10px] sm:text-[11px] text-stone-500 truncate">{t('mapTrailSubtitle')}</p>
+                <h3 className="text-xs sm:text-sm font-bold text-stone-900 dark:text-stone-100 truncate">{t('mapTrailOrder')}</h3>
+                <p className="text-[10px] sm:text-[11px] text-stone-500 dark:text-stone-400 truncate">{t('mapTrailSubtitle')}</p>
               </div>
             </div>
 
             <div
-              className="rounded-lg bg-amber-100 border border-amber-300/90 text-black px-3 py-1.5 min-w-[164px] sm:min-w-[180px] space-y-0.5 text-[11px] shrink-0 leading-tight shadow-2xs"
+              className="rounded-lg bg-amber-100 dark:bg-amber-950/70 border border-amber-300/90 dark:border-amber-700/60 text-black dark:text-amber-100 px-3 py-1.5 min-w-[164px] sm:min-w-[180px] space-y-0.5 text-[11px] shrink-0 leading-tight shadow-2xs"
               title={cumulativeHasRoadData ? '실제 도로 거리 합산 (미연결 구간은 직선거리 반영)' : '경로 거리 계산 중'}
             >
               <div className="flex items-center justify-between gap-3 whitespace-nowrap">
-                <span className="font-medium text-black">{t('mapTotalDistance')}</span>
-                <span className="font-bold text-black text-right tabular-nums flex items-center justify-end gap-1">
+                <span className="font-medium text-black dark:text-amber-200">{t('mapTotalDistance')}</span>
+                <span className="font-bold text-black dark:text-amber-100 text-right tabular-nums flex items-center justify-end gap-1">
                   <span>{totalDistance.toLocaleString()}km</span>
                   {isCalculatingRoadDistances && (
-                    <Loader2 className="w-3 h-3 animate-spin text-black" />
+                    <Loader2 className="w-3 h-3 animate-spin text-black dark:text-amber-200" />
                   )}
                 </span>
               </div>
 
               <div className="flex items-center justify-between gap-3 whitespace-nowrap">
-                <span className="font-medium text-black">{t('mapVisitedPlaces')}</span>
-                <span className="font-bold text-black text-right tabular-nums">
+                <span className="font-medium text-black dark:text-amber-200">{t('mapVisitedPlaces')}</span>
+                <span className="font-bold text-black dark:text-amber-100 text-right tabular-nums">
                   {sortedDiaries.length}
                 </span>
               </div>
@@ -462,10 +462,10 @@ export const TravelMapView: React.FC<TravelMapViewProps> = ({
                     }
                   }
                 }}
-                className="p-3 rounded-xl border border-stone-200 hover:border-amber-400 bg-white hover:bg-stone-50/50 transition-all cursor-pointer flex gap-3 shadow-2xs"
+                className="p-3 rounded-xl border border-stone-200 dark:border-stone-800 hover:border-amber-400 dark:hover:border-amber-500/60 bg-white dark:bg-stone-800/70 hover:bg-stone-50/50 dark:hover:bg-stone-800 transition-all cursor-pointer flex gap-3 shadow-2xs"
               >
                 {/* Photo Thumbnail */}
-                <div className="w-16 h-16 rounded-lg overflow-hidden bg-stone-100 shrink-0 border border-stone-200 relative">
+                <div className="w-16 h-16 rounded-lg overflow-hidden bg-stone-100 dark:bg-stone-800 shrink-0 border border-stone-200 dark:border-stone-700 relative">
                   {coverPhoto ? (
                     <MapSidebarThumb
                       src={coverPhoto.url}
@@ -477,7 +477,7 @@ export const TravelMapView: React.FC<TravelMapViewProps> = ({
                       }
                     />
                   ) : (
-                    <div className="w-full h-full flex items-center justify-center text-stone-400 text-xs">
+                    <div className="w-full h-full flex items-center justify-center text-stone-400 dark:text-stone-500 text-xs">
                       No photo
                     </div>
                   )}
@@ -489,20 +489,20 @@ export const TravelMapView: React.FC<TravelMapViewProps> = ({
                 {/* Details */}
                 <div className="flex-1 min-w-0 flex flex-col justify-between">
                   <div>
-                    <div className="flex items-center justify-between gap-1 text-[11px] text-stone-500 mb-0.5">
-                      <span className="flex items-center gap-1 text-amber-700 font-semibold">
+                    <div className="flex items-center justify-between gap-1 text-[11px] text-stone-500 dark:text-stone-400 mb-0.5">
+                      <span className="flex items-center gap-1 text-amber-700 dark:text-amber-400 font-semibold">
                         <MapPin className="w-3 h-3" />
                         {diary.location.region}
                       </span>
                       <span>{diary.date}</span>
                     </div>
-                    <h4 className="text-xs font-bold text-stone-900 truncate leading-snug">
+                    <h4 className="text-xs font-bold text-stone-900 dark:text-stone-100 truncate leading-snug">
                       {diary.title}
                     </h4>
                   </div>
 
                   <div className="flex items-center justify-between pt-1">
-                    <span className="text-[11px] text-stone-500 truncate max-w-[140px]">
+                    <span className="text-[11px] text-stone-500 dark:text-stone-400 truncate max-w-[140px]">
                       {diary.location.landmark || diary.location.address}
                     </span>
                     <button
@@ -511,7 +511,7 @@ export const TravelMapView: React.FC<TravelMapViewProps> = ({
                         e.stopPropagation();
                         onSelectDiary(originalDiary);
                       }}
-                      className="text-[11px] font-semibold text-amber-600 hover:text-amber-700 flex items-center cursor-pointer"
+                      className="text-[11px] font-semibold text-amber-600 dark:text-amber-400 hover:text-amber-700 dark:hover:text-amber-300 flex items-center cursor-pointer"
                     >
                       <span>{t('mapRead')}</span>
                       <ChevronRight className="w-3 h-3" />

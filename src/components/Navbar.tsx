@@ -19,19 +19,30 @@ import {
   RefreshCw,
   KeyRound,
   Clock,
-  HelpCircle
+  HelpCircle,
+  Route,
+  Monitor,
+  Moon,
+  Sun
 } from 'lucide-react';
 import { getCurrentGpsPosition, reverseGeocode } from '../utils/geo';
 import { useLanguage } from '../context/LanguageContext';
 import { LanguageSelector } from './LanguageSelector';
 import { useAuth } from '../context/AuthContext';
+import { useTheme, ThemeMode } from '../context/ThemeContext';
 import { getInitialDisplayVersion, syncDeployedVersion } from '../services/appVersionService';
+import {
+  clampAutoDiaryInterval,
+  formatScheduledClock,
+  normalizeScheduledTime,
+} from '../services/autoDiaryScheduler';
 
 interface NavbarProps {
   viewMode: ViewMode;
   onViewModeChange: (mode: ViewMode) => void;
   onOpenNewDiary: () => void;
   onExportData: () => void;
+  onOpenDistanceAnalytics?: () => void;
   onOpenHelp: () => void;
   totalDiariesCount: number;
   serverDiariesCount: number | null;
@@ -42,6 +53,7 @@ interface NavbarProps {
   onQuickLocate?: (lat: number, lng: number, address: string, region: string) => void;
   onTriggerAutoDiaryNow?: () => Promise<void> | void;
   isAutoDiaryRunning?: boolean;
+  isAutoWakeLockActive?: boolean;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -49,6 +61,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   onViewModeChange,
   onOpenNewDiary,
   onExportData,
+  onOpenDistanceAnalytics,
   onOpenHelp,
   totalDiariesCount,
   serverDiariesCount,
@@ -59,8 +72,10 @@ export const Navbar: React.FC<NavbarProps> = ({
   onQuickLocate,
   onTriggerAutoDiaryNow,
   isAutoDiaryRunning = false,
+  isAutoWakeLockActive = false,
 }) => {
   const { t } = useLanguage();
+  const { themeMode, systemTheme, setThemeMode } = useTheme();
   const {
     isAdmin,
     isLocalEditUnlocked,
@@ -77,9 +92,93 @@ export const Navbar: React.FC<NavbarProps> = ({
   const [gpsError, setGpsError] = useState<string | null>(null);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [appVersion, setAppVersion] = useState<string>(() => getInitialDisplayVersion());
+  const [intervalDraft, setIntervalDraft] = useState<string>(() =>
+    String(autoDiarySettings.intervalMinutes || 60)
+  );
+  const [timeDraft, setTimeDraft] = useState<string>(
+    () => autoDiarySettings.scheduledTime || '18:00'
+  );
+  const [autoSavedNotice, setAutoSavedNotice] = useState(false);
+  const isEditingIntervalRef = useRef(false);
+  const autoSavedTimerRef = useRef<number | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const isOffline = !isServerOnline;
   const isStatusAlert = isOffline || isQuotaExceeded;
+
+  const flashAutoSaved = () => {
+    setAutoSavedNotice(true);
+    if (autoSavedTimerRef.current !== null) {
+      window.clearTimeout(autoSavedTimerRef.current);
+    }
+    autoSavedTimerRef.current = window.setTimeout(() => {
+      setAutoSavedNotice(false);
+      autoSavedTimerRef.current = null;
+    }, 2000);
+  };
+
+  useEffect(() => {
+    if (!isMenuOpen || !autoDiarySettings.enabled) {
+      isEditingIntervalRef.current = false;
+    }
+    if (!isEditingIntervalRef.current) {
+      setIntervalDraft(String(autoDiarySettings.intervalMinutes || 60));
+    }
+  }, [autoDiarySettings.intervalMinutes, autoDiarySettings.enabled, isMenuOpen]);
+
+  useEffect(() => {
+    setTimeDraft(autoDiarySettings.scheduledTime || '18:00');
+  }, [autoDiarySettings.scheduledTime, autoDiarySettings.enabled]);
+
+  useEffect(() => {
+    return () => {
+      if (autoSavedTimerRef.current !== null) {
+        window.clearTimeout(autoSavedTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleIntervalInputChange = (raw: string) => {
+    if (!autoDiarySettings.enabled) return;
+    const digitsOnly = raw.replace(/[^0-9]/g, '');
+    setIntervalDraft(digitsOnly);
+    const num = Number(digitsOnly);
+    if (digitsOnly !== '' && Number.isFinite(num) && num >= 1) {
+      updateAutoDiarySettings({ intervalMinutes: clampAutoDiaryInterval(num) });
+    }
+  };
+
+  const commitIntervalDraft = (explicitMinutes?: number) => {
+    if (!autoDiarySettings.enabled) return;
+    isEditingIntervalRef.current = false;
+    const rawNum = explicitMinutes !== undefined ? explicitMinutes : Number(intervalDraft);
+    const clamped =
+      Number.isFinite(rawNum) && rawNum >= 1
+        ? clampAutoDiaryInterval(rawNum)
+        : autoDiarySettings.intervalMinutes || 60;
+    setIntervalDraft(String(clamped));
+    updateAutoDiarySettings({ intervalMinutes: clamped });
+    flashAutoSaved();
+  };
+
+  const handleTimeInputChange = (raw: string) => {
+    if (!autoDiarySettings.enabled) return;
+    setTimeDraft(raw);
+    if (/^\d{1,2}:\d{1,2}$/.test(raw.trim())) {
+      updateAutoDiarySettings({ scheduledTime: normalizeScheduledTime(raw) });
+      flashAutoSaved();
+    }
+  };
+
+  const commitTimeDraft = (explicitTime?: string) => {
+    if (!autoDiarySettings.enabled) return;
+    const rawTime = explicitTime !== undefined ? explicitTime : timeDraft;
+    const normalized = /^\d{1,2}:\d{1,2}$/.test(rawTime.trim())
+      ? normalizeScheduledTime(rawTime)
+      : autoDiarySettings.scheduledTime || '18:00';
+    setTimeDraft(normalized);
+    updateAutoDiarySettings({ scheduledTime: normalized });
+    flashAutoSaved();
+  };
 
   useEffect(() => {
     let active = true;
@@ -359,16 +458,31 @@ export const Navbar: React.FC<NavbarProps> = ({
                       {isLocalEditUnlocked ? (
                         <div className="space-y-1.5">
                           {/* Auto Location & Auto Diary Settings (앱 사용 패스워드 해제 시에만 표시) */}
-                          <div className="p-1.5 rounded-lg bg-stone-800/80 border border-stone-700/70 space-y-1">
+                          <div className="p-1.5 rounded-lg bg-stone-800/80 border border-stone-700/70 space-y-1.5">
                             <div className="flex items-center justify-between gap-2">
                               <span className="text-[10px] font-bold text-stone-200 flex items-center gap-1 min-w-0 truncate">
                                 <Clock className="w-3 h-3 text-emerald-400 shrink-0" />
                                 <span className="truncate">{t('menuAutoDiaryTitle')}</span>
+                                {autoSavedNotice && (
+                                  <span className="px-1.5 py-0.2 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-[9px] font-bold shrink-0">
+                                    ✓ {t('menuAutoSavedBadge')}
+                                  </span>
+                                )}
                               </span>
                               <button
                                 id="btn-menu-toggle-auto-diary"
                                 type="button"
-                                onClick={() => updateAutoDiarySettings({ enabled: !autoDiarySettings.enabled })}
+                                onClick={() => {
+                                  const nextEnabled = !autoDiarySettings.enabled;
+                                  if (
+                                    nextEnabled &&
+                                    typeof Notification !== 'undefined' &&
+                                    Notification.permission === 'default'
+                                  ) {
+                                    Notification.requestPermission?.().catch(() => {});
+                                  }
+                                  updateAutoDiarySettings({ enabled: nextEnabled });
+                                }}
                                 className={`px-2 py-0.5 rounded-full text-[10px] font-bold border transition cursor-pointer shrink-0 ${
                                   autoDiarySettings.enabled
                                     ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
@@ -379,84 +493,244 @@ export const Navbar: React.FC<NavbarProps> = ({
                               </button>
                             </div>
 
-                            <div className="flex items-center justify-between gap-1.5 text-[10px] text-stone-300">
-                              <div className="flex items-center gap-1">
-                                <span className={autoDiarySettings.enabled ? 'text-stone-400' : 'text-stone-500'}>{t('menuAutoIntervalLabel')}</span>
-                                <input
-                                  type="number"
-                                  min={1}
-                                  max={240}
-                                  disabled={!autoDiarySettings.enabled}
-                                  value={autoDiarySettings.intervalMinutes}
-                                  onChange={(e) =>
-                                    updateAutoDiarySettings({ intervalMinutes: Number(e.target.value) || 60 })
-                                  }
-                                  className={`w-[66px] px-1.5 py-0.5 rounded bg-stone-900 border text-center !text-xs font-bold focus:outline-none ${
-                                    autoDiarySettings.enabled
-                                      ? 'border-stone-600 text-amber-300'
-                                      : 'border-stone-700/60 text-stone-500 opacity-50 cursor-not-allowed'
-                                  }`}
-                                />
-                                <span className={autoDiarySettings.enabled ? '' : 'text-stone-500'}>{t('menuAutoUnitMin')}</span>
-                              </div>
-                              {onTriggerAutoDiaryNow && (
-                                <button
-                                  id="btn-menu-run-auto-diary-now"
-                                  type="button"
-                                  disabled={!autoDiarySettings.enabled || isAutoDiaryRunning}
-                                  onClick={() => onTriggerAutoDiaryNow()}
-                                  className={`px-2 py-0.5 rounded text-[10px] font-bold transition shrink-0 ${
-                                    autoDiarySettings.enabled
-                                      ? 'bg-amber-600/80 hover:bg-amber-500 text-white disabled:opacity-50 cursor-pointer'
-                                      : 'bg-stone-700/50 text-stone-500 border border-stone-700/70 opacity-60 cursor-not-allowed'
-                                  }`}
-                                >
-                                  {isAutoDiaryRunning ? t('menuAutoChecking') : t('menuAutoRunNow')}
-                                </button>
-                              )}
+                            {/* Schedule Mode Switcher: Interval vs Specific Time */}
+                            <div
+                              className={`grid grid-cols-2 gap-1 p-0.5 rounded border transition ${
+                                autoDiarySettings.enabled
+                                  ? 'bg-stone-900/90 border-stone-700/70'
+                                  : 'bg-stone-900/40 border-stone-800/70 opacity-60'
+                              }`}
+                            >
+                              <button
+                                type="button"
+                                disabled={!autoDiarySettings.enabled}
+                                onClick={() => {
+                                  updateAutoDiarySettings({ scheduleMode: 'interval' });
+                                  flashAutoSaved();
+                                }}
+                                className={`py-0.5 px-1.5 rounded text-[10px] font-bold transition ${
+                                  !autoDiarySettings.enabled
+                                    ? autoDiarySettings.scheduleMode !== 'time'
+                                      ? 'bg-stone-700/80 text-stone-400 cursor-not-allowed'
+                                      : 'text-stone-600 cursor-not-allowed'
+                                    : autoDiarySettings.scheduleMode !== 'time'
+                                      ? 'bg-amber-600 text-white cursor-pointer'
+                                      : 'text-stone-400 hover:text-stone-200 cursor-pointer'
+                                }`}
+                              >
+                                {t('menuAutoModeInterval')}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={!autoDiarySettings.enabled}
+                                onClick={() => {
+                                  updateAutoDiarySettings({ scheduleMode: 'time' });
+                                  flashAutoSaved();
+                                }}
+                                className={`py-0.5 px-1.5 rounded text-[10px] font-bold transition ${
+                                  !autoDiarySettings.enabled
+                                    ? autoDiarySettings.scheduleMode === 'time'
+                                      ? 'bg-stone-700/80 text-stone-400 cursor-not-allowed'
+                                      : 'text-stone-600 cursor-not-allowed'
+                                    : autoDiarySettings.scheduleMode === 'time'
+                                      ? 'bg-amber-600 text-white cursor-pointer'
+                                      : 'text-stone-400 hover:text-stone-200 cursor-pointer'
+                                }`}
+                              >
+                                {t('menuAutoModeTime')}
+                              </button>
                             </div>
 
-                            <div className="flex flex-wrap gap-1 pt-0.5">
-                              {[5, 10, 15, 30, 60, 120].map((mins) => (
-                                <button
-                                  key={mins}
-                                  type="button"
-                                  disabled={!autoDiarySettings.enabled}
-                                  onClick={() => updateAutoDiarySettings({ intervalMinutes: mins })}
-                                  className={`px-2 py-0.5 rounded text-[10px] font-bold border transition ${
-                                    !autoDiarySettings.enabled
-                                      ? 'bg-stone-900/50 text-stone-500 border-stone-700/60 opacity-50 cursor-not-allowed'
-                                      : autoDiarySettings.intervalMinutes === mins
-                                        ? 'bg-amber-600 text-white border-amber-500 cursor-pointer'
-                                        : 'bg-stone-900/80 text-stone-400 border-stone-700 hover:text-stone-200 hover:bg-stone-700/70 cursor-pointer'
-                                  }`}
-                                >
-                                  {mins}
-                                </button>
-                              ))}
-                            </div>
+                            {autoDiarySettings.scheduleMode === 'time' ? (
+                              <>
+                                <div className="flex items-center justify-between gap-1 text-[10px] text-stone-300">
+                                  <div className="flex items-center gap-1 min-w-0">
+                                    <span
+                                      className={`shrink-0 ${
+                                        autoDiarySettings.enabled ? 'text-stone-400' : 'text-stone-500'
+                                      }`}
+                                    >
+                                      {t('menuAutoTimeLabel')}
+                                    </span>
+                                    <input
+                                      id="input-menu-auto-diary-time"
+                                      type="time"
+                                      disabled={!autoDiarySettings.enabled}
+                                      value={timeDraft}
+                                      onChange={(e) => handleTimeInputChange(e.target.value)}
+                                      onBlur={() => commitTimeDraft()}
+                                      className="px-1.5 py-0.5 rounded bg-stone-900 border border-stone-600 text-amber-300 !text-xs font-bold focus:outline-none focus:border-amber-500 disabled:bg-stone-900/40 disabled:border-stone-800 disabled:text-stone-500 disabled:opacity-55 disabled:cursor-not-allowed"
+                                    />
+                                    <button
+                                      type="button"
+                                      disabled={!autoDiarySettings.enabled}
+                                      onClick={() => commitTimeDraft()}
+                                      className="px-1.5 py-0.5 rounded bg-stone-700 hover:bg-emerald-600 text-stone-100 text-[10px] font-bold transition cursor-pointer shrink-0 disabled:bg-stone-800 disabled:text-stone-500 disabled:opacity-55 disabled:hover:bg-stone-800 disabled:cursor-not-allowed"
+                                    >
+                                      {t('menuAutoSaveBtn')}
+                                    </button>
+                                  </div>
+                                  {onTriggerAutoDiaryNow && (
+                                    <button
+                                      id="btn-menu-run-auto-diary-now"
+                                      type="button"
+                                      disabled={!autoDiarySettings.enabled || isAutoDiaryRunning}
+                                      onClick={() => onTriggerAutoDiaryNow()}
+                                      className={`px-2 py-0.5 rounded text-[10px] font-bold transition shrink-0 ${
+                                        autoDiarySettings.enabled
+                                          ? 'bg-amber-600/80 hover:bg-amber-500 text-white disabled:opacity-50 cursor-pointer'
+                                          : 'bg-stone-700/50 text-stone-500 border border-stone-700/70 opacity-60 cursor-not-allowed'
+                                      }`}
+                                    >
+                                      {isAutoDiaryRunning ? t('menuAutoChecking') : t('menuAutoRunNow')}
+                                    </button>
+                                  )}
+                                </div>
+                                <div className="flex flex-wrap gap-1">
+                                  {['09:00', '12:00', '18:00', '21:00'].map((tm) => (
+                                    <button
+                                      key={tm}
+                                      type="button"
+                                      disabled={!autoDiarySettings.enabled}
+                                      onClick={() => commitTimeDraft(tm)}
+                                      className={`px-1.5 py-0.5 rounded text-[10px] font-bold border transition ${
+                                        !autoDiarySettings.enabled
+                                          ? autoDiarySettings.scheduledTime === tm
+                                            ? 'bg-stone-800/80 text-stone-400 border-stone-700 opacity-55 cursor-not-allowed'
+                                            : 'bg-stone-900/40 text-stone-600 border-stone-800 opacity-55 cursor-not-allowed'
+                                          : autoDiarySettings.scheduledTime === tm
+                                            ? 'bg-amber-600 text-white border-amber-500 cursor-pointer'
+                                            : 'bg-stone-900/80 text-stone-400 border-stone-700 hover:text-stone-200 hover:bg-stone-700/70 cursor-pointer'
+                                      }`}
+                                    >
+                                      {tm}
+                                    </button>
+                                  ))}
+                                </div>
+                              </>
+                            ) : (
+                              <>
+                                <div className="flex items-center justify-between gap-1 text-[10px] text-stone-300">
+                                  <div className="flex items-center gap-1 min-w-0">
+                                    <span
+                                      className={`shrink-0 ${
+                                        autoDiarySettings.enabled ? 'text-stone-400' : 'text-stone-500'
+                                      }`}
+                                    >
+                                      {t('menuAutoIntervalLabel')}
+                                    </span>
+                                    <input
+                                      id="input-menu-auto-diary-interval"
+                                      type="text"
+                                      inputMode="numeric"
+                                      pattern="[0-9]*"
+                                      disabled={!autoDiarySettings.enabled}
+                                      value={intervalDraft}
+                                      onFocus={() => {
+                                        isEditingIntervalRef.current = true;
+                                      }}
+                                      onChange={(e) => handleIntervalInputChange(e.target.value)}
+                                      onBlur={() => commitIntervalDraft()}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter') {
+                                          e.preventDefault();
+                                          commitIntervalDraft();
+                                          (e.target as HTMLInputElement).blur();
+                                        }
+                                      }}
+                                      className="w-[54px] px-1.5 py-0.5 rounded bg-stone-900 border border-stone-600 text-amber-300 text-center !text-xs font-bold focus:outline-none focus:border-amber-500 disabled:bg-stone-900/40 disabled:border-stone-800 disabled:text-stone-500 disabled:opacity-55 disabled:cursor-not-allowed"
+                                    />
+                                    <span
+                                      className={`shrink-0 ${
+                                        autoDiarySettings.enabled ? 'text-stone-300' : 'text-stone-500'
+                                      }`}
+                                    >
+                                      {t('menuAutoUnitMin')}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      disabled={!autoDiarySettings.enabled}
+                                      onClick={() => commitIntervalDraft()}
+                                      className="px-1.5 py-0.5 rounded bg-stone-700 hover:bg-emerald-600 text-stone-100 text-[10px] font-bold transition cursor-pointer shrink-0 disabled:bg-stone-800 disabled:text-stone-500 disabled:opacity-55 disabled:hover:bg-stone-800 disabled:cursor-not-allowed"
+                                    >
+                                      {t('menuAutoSaveBtn')}
+                                    </button>
+                                  </div>
+                                  {onTriggerAutoDiaryNow && (
+                                    <button
+                                      id="btn-menu-run-auto-diary-now"
+                                      type="button"
+                                      disabled={!autoDiarySettings.enabled || isAutoDiaryRunning}
+                                      onClick={() => onTriggerAutoDiaryNow()}
+                                      className={`px-2 py-0.5 rounded text-[10px] font-bold transition shrink-0 ${
+                                        autoDiarySettings.enabled
+                                          ? 'bg-amber-600/80 hover:bg-amber-500 text-white disabled:opacity-50 cursor-pointer'
+                                          : 'bg-stone-700/50 text-stone-500 border border-stone-700/70 opacity-60 cursor-not-allowed'
+                                      }`}
+                                    >
+                                      {isAutoDiaryRunning ? t('menuAutoChecking') : t('menuAutoRunNow')}
+                                    </button>
+                                  )}
+                                </div>
+
+                                <div className="flex flex-wrap gap-1 pt-0.5">
+                                  {[5, 10, 15, 30, 60, 120].map((mins) => (
+                                    <button
+                                      key={mins}
+                                      type="button"
+                                      disabled={!autoDiarySettings.enabled}
+                                      onClick={() => commitIntervalDraft(mins)}
+                                      className={`px-2 py-0.5 rounded text-[10px] font-bold border transition ${
+                                        !autoDiarySettings.enabled
+                                          ? autoDiarySettings.intervalMinutes === mins
+                                            ? 'bg-stone-800/80 text-stone-400 border-stone-700 opacity-55 cursor-not-allowed'
+                                            : 'bg-stone-900/40 text-stone-600 border-stone-800 opacity-55 cursor-not-allowed'
+                                          : autoDiarySettings.intervalMinutes === mins
+                                            ? 'bg-amber-600 text-white border-amber-500 cursor-pointer'
+                                            : 'bg-stone-900/80 text-stone-400 border-stone-700 hover:text-stone-200 hover:bg-stone-700/70 cursor-pointer'
+                                      }`}
+                                    >
+                                      {mins}
+                                    </button>
+                                  ))}
+                                </div>
+                              </>
+                            )}
 
                             {(autoDiarySettings.enabled || autoDiarySettings.lastAutoDiaryAt) && (
-                              <div className="text-[9px] text-stone-400 flex items-center justify-between pt-0.5 gap-1">
-                                {autoDiarySettings.enabled && autoDiarySettings.nextAutoDiaryAt ? (
-                                  <span className="text-emerald-400/90 truncate">
-                                    {t('menuAutoNextCheck', {
-                                      time: `${String(new Date(autoDiarySettings.nextAutoDiaryAt).getHours()).padStart(2, '0')}:${String(
-                                        new Date(autoDiarySettings.nextAutoDiaryAt).getMinutes()
-                                      ).padStart(2, '0')}`,
-                                    })}
-                                  </span>
-                                ) : (
-                                  <span>{t('menuAutoOffStatus')}</span>
-                                )}
-                                {autoDiarySettings.lastAutoDiaryAt && (
-                                  <span className="shrink-0">
-                                    {t('menuAutoLastRun', {
-                                      time: `${String(new Date(autoDiarySettings.lastAutoDiaryAt).getHours()).padStart(2, '0')}:${String(
-                                        new Date(autoDiarySettings.lastAutoDiaryAt).getMinutes()
-                                      ).padStart(2, '0')}`,
-                                    })}
-                                  </span>
+                              <div className="text-[9px] text-stone-400 space-y-0.5 pt-0.5">
+                                <div className="flex items-center justify-between gap-1">
+                                  {autoDiarySettings.enabled && autoDiarySettings.nextAutoDiaryAt ? (
+                                    <span className="text-emerald-400/90 truncate font-mono">
+                                      {t('menuAutoNextCheck', {
+                                        time: formatScheduledClock(autoDiarySettings.nextAutoDiaryAt, {
+                                          includeSeconds: autoDiarySettings.scheduleMode !== 'time',
+                                          showTomorrowPrefix: autoDiarySettings.scheduleMode === 'time',
+                                        }),
+                                      })}
+                                    </span>
+                                  ) : (
+                                    <span>{t('menuAutoOffStatus')}</span>
+                                  )}
+                                  {autoDiarySettings.lastAutoDiaryAt && (
+                                    <span className="shrink-0 font-mono">
+                                      {t('menuAutoLastRun', {
+                                        time: formatScheduledClock(autoDiarySettings.lastAutoDiaryAt, {
+                                          includeSeconds: false,
+                                        }),
+                                      })}
+                                    </span>
+                                  )}
+                                </div>
+                                {autoDiarySettings.enabled && (
+                                  <div className="flex items-center justify-between gap-1 text-[8.5px] leading-tight text-stone-400/90">
+                                    <span>{t('menuAutoForegroundHint')}</span>
+                                    {isAutoWakeLockActive && (
+                                      <span className="shrink-0 px-1 py-0.2 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-semibold">
+                                        {t('menuAutoWakeLockOn')}
+                                      </span>
+                                    )}
+                                  </div>
                                 )}
                               </div>
                             )}
@@ -589,6 +863,31 @@ export const Navbar: React.FC<NavbarProps> = ({
                   {/* 2. Menu Action Items List (앱사용 관리자 / 블로그 관리자 전용) */}
                   {(canEditLocal || isAdmin) && (
                     <div className="space-y-1">
+                      {/* 거리 측정 (일별 최다 이동 · 구간별 최장 거리) */}
+                      {onOpenDistanceAnalytics && (
+                        <button
+                          id="btn-menu-distance-analytics"
+                          type="button"
+                          onClick={() => {
+                            setIsMenuOpen(false);
+                            onOpenDistanceAnalytics();
+                          }}
+                          className="w-full flex items-center gap-2.5 p-2 rounded-xl hover:bg-stone-800 text-left transition group cursor-pointer border border-transparent hover:border-stone-700"
+                        >
+                          <div className="w-7 h-7 rounded-lg bg-stone-800 group-hover:bg-sky-600/20 flex items-center justify-center text-sky-400 border border-stone-700 group-hover:border-sky-500/40 transition shrink-0">
+                            <Route className="w-3.5 h-3.5" />
+                          </div>
+                          <div className="flex-1 min-w-0">
+                            <p className="text-xs font-bold text-white group-hover:text-sky-300 transition truncate">
+                              {t('menuDistanceAnalyticsTitle')}
+                            </p>
+                            <p className="text-[10px] text-stone-400 truncate">
+                              {t('menuDistanceAnalyticsDesc')}
+                            </p>
+                          </div>
+                        </button>
+                      )}
+
                       {/* 데이터 관리 (백업 및 가져오기) */}
                       <button
                         id="btn-menu-export-backup"
@@ -614,8 +913,57 @@ export const Navbar: React.FC<NavbarProps> = ({
                     </div>
                   )}
 
+                  {/* 테마 선택 (시스템 / 다크 / 라이트 - 전체 사용자 설정 가능) */}
+                  <div className="p-2 rounded-xl bg-stone-800/60 border border-stone-700/60 mt-1.5 mb-1.5 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold text-stone-400 uppercase tracking-wider flex items-center gap-1.5">
+                        {themeMode === 'dark' ? (
+                          <Moon className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                        ) : themeMode === 'light' ? (
+                          <Sun className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                        ) : (
+                          <Monitor className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                        )}
+                        <span>{t('menuThemeTitle')}</span>
+                      </span>
+                      {themeMode === 'system' && (
+                        <span className="text-[10px] font-semibold text-stone-400 shrink-0">
+                          {systemTheme === 'dark' ? t('menuThemeDark') : t('menuThemeLight')}
+                        </span>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-3 gap-1 p-0.5 rounded-lg bg-stone-900/90 border border-stone-700/70">
+                      {(
+                        [
+                          { id: 'system', label: t('menuThemeSystem'), Icon: Monitor },
+                          { id: 'dark', label: t('menuThemeDark'), Icon: Moon },
+                          { id: 'light', label: t('menuThemeLight'), Icon: Sun },
+                        ] as Array<{ id: ThemeMode; label: string; Icon: React.ComponentType<{ className?: string }> }>
+                      ).map(({ id, label, Icon }) => {
+                        const active = themeMode === id;
+                        return (
+                          <button
+                            key={id}
+                            id={`btn-theme-${id}`}
+                            type="button"
+                            onClick={() => setThemeMode(id)}
+                            aria-pressed={active}
+                            className={`flex items-center justify-center gap-1 py-1.5 px-1.5 rounded-md text-[11px] font-bold transition cursor-pointer whitespace-nowrap ${
+                              active
+                                ? 'bg-amber-600 text-white shadow-xs'
+                                : 'text-stone-400 hover:text-stone-200 hover:bg-stone-800/80'
+                            }`}
+                          >
+                            <Icon className="w-3 h-3 shrink-0" />
+                            <span>{label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
                   {/* 앱 도움말 (전체 사용자 열람 가능) */}
-                  <div className={canEditLocal || isAdmin ? 'mt-1' : ''}>
+                  <div>
                     <button
                       id="btn-menu-app-help"
                       type="button"

@@ -1,11 +1,17 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { DiaryEntry, ExportedDiaryEntry } from '../types';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import { DiaryEntry, DiaryVisitRecord, ExportedDiaryEntry } from '../types';
 import { 
   ExportMode, 
   ExportOptions, 
   filterDiariesForExport, 
   isDiaryModified 
 } from '../utils/storage';
+import {
+  fetchVisitsMapForExport,
+  getLocalVisitCountMap,
+  getLocalVisitsForDiary,
+  ServerDiaryMeta,
+} from '../services/diaryCloudSql';
 import { 
   Download, 
   Upload,
@@ -22,15 +28,25 @@ import {
   AlertTriangle,
   RotateCcw,
   CloudUpload,
-  Route
+  Route,
+  MessageSquareText,
+  ChevronDown,
+  ChevronRight,
+  ArrowUpDown,
+  ExternalLink,
+  RefreshCw
 } from 'lucide-react';
 
 interface DataManagementModalProps {
   isOpen: boolean;
   onClose: () => void;
   diaries: DiaryEntry[];
+  initialTab?: 'export' | 'import' | 'visits' | 'diag';
+  serverMetaMap?: Record<string, ServerDiaryMeta>;
+  visitSyncVersion?: number;
   unsyncedCount?: number;
   excludedDistanceCount?: number;
+  onOpenDiaryVisits?: (diary: DiaryEntry) => void;
   onBatchUploadToServer?: (
     onProgress?: (current: number, total: number, title: string) => void
   ) => Promise<{ uploaded: number; skipped: number; failed: number }>;
@@ -46,19 +62,28 @@ export const DataManagementModal: React.FC<DataManagementModalProps> = ({
   isOpen,
   onClose,
   diaries,
+  initialTab = 'export',
+  serverMetaMap,
+  visitSyncVersion = 0,
   unsyncedCount = 0,
   excludedDistanceCount = 0,
+  onOpenDiaryVisits,
   onBatchUploadToServer,
   onIncludeAllInDistance,
   onExport,
   onImport,
   onResetLocalDb,
 }) => {
-  const [activeTab, setActiveTab] = useState<'export' | 'import' | 'diag'>('export');
+  const [activeTab, setActiveTab] = useState<'export' | 'import' | 'visits' | 'diag'>(initialTab);
+  const wasOpenRef = useRef(false);
   const [exportMode, setExportMode] = useState<ExportMode>('all');
   const [isExporting, setIsExporting] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
   const [dbDiag, setDbDiag] = useState<{ count: number; persistent: boolean } | null>(null);
+  const [visitsMap, setVisitsMap] = useState<Record<string, DiaryVisitRecord[]>>({});
+  const [visitsLoading, setVisitsLoading] = useState(false);
+  const [visitsSortOrder, setVisitsSortOrder] = useState<'desc' | 'asc'>('desc');
+  const [expandedVisitDiaryIds, setExpandedVisitDiaryIds] = useState<Record<string, boolean>>({});
   const [importStatus, setImportStatus] = useState<{ type: 'idle' | 'loading' | 'success' | 'error'; message: string }>({ 
     type: 'idle', 
     message: '' 
@@ -87,6 +112,26 @@ export const DataManagementModal: React.FC<DataManagementModalProps> = ({
     return new Date().toISOString().slice(0, 10);
   });
 
+  const loadVisitsOverview = useCallback(async () => {
+    setVisitsLoading(true);
+    try {
+      const map = await fetchVisitsMapForExport();
+      setVisitsMap(map);
+    } catch {
+      // Keep local fallback counts
+    } finally {
+      setVisitsLoading(false);
+    }
+  }, []);
+
+  // Sync activeTab when opening modal
+  useEffect(() => {
+    if (isOpen && !wasOpenRef.current) {
+      setActiveTab(initialTab);
+    }
+    wasOpenRef.current = isOpen;
+  }, [isOpen, initialTab]);
+
   // Reset state on open
   useEffect(() => {
     if (isOpen) {
@@ -96,6 +141,7 @@ export const DataManagementModal: React.FC<DataManagementModalProps> = ({
       setBatchUploadState({ running: false, message: '' });
       setIncludeAllState({ running: false, message: '' });
       setConfirmLocalReset(false);
+      setExpandedVisitDiaryIds({});
       const d = new Date();
       d.setDate(d.getDate() - 5);
       setStartDate(d.toISOString().slice(0, 10));
@@ -111,8 +157,9 @@ export const DataManagementModal: React.FC<DataManagementModalProps> = ({
         } catch {}
       };
       loadDiag();
+      loadVisitsOverview();
     }
-  }, [isOpen]);
+  }, [isOpen, visitSyncVersion, loadVisitsOverview]);
 
   // Handle ESC key press
   useEffect(() => {
@@ -128,6 +175,65 @@ export const DataManagementModal: React.FC<DataManagementModalProps> = ({
   const allCount = diaries.length;
   const modifiedCount = useMemo(() => diaries.filter(isDiaryModified).length, [diaries]);
   const rangeCount = useMemo(() => filterDiariesForExport(diaries, { mode: 'range', startDate, endDate }).length, [diaries, startDate, endDate]);
+
+  const { visitDateGroups, totalDiariesWithVisits, totalVisitsCount } = useMemo(() => {
+    const localCounts = getLocalVisitCountMap();
+    const byDate = new Map<
+      string,
+      {
+        date: string;
+        totalCount: number;
+        items: Array<{ diary: DiaryEntry; count: number; records: DiaryVisitRecord[] }>;
+      }
+    >();
+
+    for (const diary of diaries) {
+      const records =
+        visitsMap[diary.id] && visitsMap[diary.id].length > 0
+          ? visitsMap[diary.id]
+          : getLocalVisitsForDiary(diary.id);
+      const fallbackCount =
+        (serverMetaMap?.[diary.id]?.visitCount ?? 0) + (localCounts[diary.id] ?? 0);
+      const count = Math.max(records.length, fallbackCount);
+      if (count <= 0) continue;
+
+      const dateKey = (diary.date || '날짜 미상').trim();
+      const existing = byDate.get(dateKey);
+      const entryItem = { diary, count, records };
+      if (!existing) {
+        byDate.set(dateKey, {
+          date: dateKey,
+          totalCount: count,
+          items: [entryItem],
+        });
+      } else {
+        existing.totalCount += count;
+        existing.items.push(entryItem);
+      }
+    }
+
+    const groups = Array.from(byDate.values()).map((group) => ({
+      ...group,
+      items: [...group.items].sort((a, b) => {
+        const tA = (a.diary.time || '').localeCompare(b.diary.time || '');
+        if (tA !== 0) return tA;
+        return (a.diary.createdAt || 0) - (b.diary.createdAt || 0);
+      }),
+    }));
+
+    groups.sort((a, b) =>
+      visitsSortOrder === 'desc' ? b.date.localeCompare(a.date) : a.date.localeCompare(b.date)
+    );
+
+    const diariesTotal = groups.reduce((acc, g) => acc + g.items.length, 0);
+    const visitsTotal = groups.reduce((acc, g) => acc + g.totalCount, 0);
+
+    return {
+      visitDateGroups: groups,
+      totalDiariesWithVisits: diariesTotal,
+      totalVisitsCount: visitsTotal,
+    };
+  }, [diaries, visitsMap, serverMetaMap, visitsSortOrder]);
 
   const currentSelectedCount = useMemo(() => {
     if (exportMode === 'all') return allCount;
@@ -289,33 +395,52 @@ export const DataManagementModal: React.FC<DataManagementModalProps> = ({
           </div>
 
           {/* Tabs */}
-          <div className="flex p-1 rounded-xl bg-stone-800/60 border border-stone-700/50">
+          <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-stone-800/60 border border-stone-700/50">
             <button
+              type="button"
               onClick={() => setActiveTab('export')}
-              className={`flex-1 flex items-center justify-center gap-2 py-2 rounded-lg text-xs font-bold transition-all ${
+              className={`flex items-center justify-center gap-1 py-2 px-1 rounded-lg text-[11px] sm:text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
                 activeTab === 'export' ? 'bg-stone-700 text-amber-400 shadow-sm' : 'text-stone-400 hover:text-stone-200'
               }`}
             >
-              <Download className="w-3.5 h-3.5" />
-              <span>백업 (내보내기)</span>
+              <Download className="w-3.5 h-3.5 shrink-0" />
+              <span>백업</span>
             </button>
             <button
+              type="button"
               onClick={() => setActiveTab('import')}
-              className={`flex-1 flex items-center justify-center gap-2 py-2 rounded-lg text-xs font-bold transition-all ${
+              className={`flex items-center justify-center gap-1 py-2 px-1 rounded-lg text-[11px] sm:text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
                 activeTab === 'import' ? 'bg-stone-700 text-sky-400 shadow-sm' : 'text-stone-400 hover:text-stone-200'
               }`}
             >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>복구 및 가져오기</span>
+              <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+              <span>가져오기</span>
             </button>
             <button
+              id="tab-data-visits"
+              type="button"
+              onClick={() => setActiveTab('visits')}
+              className={`flex items-center justify-center gap-1 py-2 px-1 rounded-lg text-[11px] sm:text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
+                activeTab === 'visits' ? 'bg-stone-700 text-emerald-400 shadow-sm' : 'text-stone-400 hover:text-stone-200'
+              }`}
+            >
+              <MessageSquareText className="w-3.5 h-3.5 shrink-0" />
+              <span>방문록</span>
+              {totalVisitsCount > 0 && (
+                <span className="text-[10px] font-mono tabular-nums opacity-85">
+                  ({totalVisitsCount})
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
               onClick={() => setActiveTab('diag')}
-              className={`flex-1 flex items-center justify-center gap-2 py-2 rounded-lg text-xs font-bold transition-all ${
+              className={`flex items-center justify-center gap-1 py-2 px-1 rounded-lg text-[11px] sm:text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
                 activeTab === 'diag' ? 'bg-stone-700 text-amber-400 shadow-sm' : 'text-stone-400 hover:text-stone-200'
               }`}
             >
-              <AlertCircle className="w-3.5 h-3.5" />
-              <span>동기화 · 진단</span>
+              <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+              <span>동기화·진단</span>
             </button>
           </div>
         </div>
@@ -467,6 +592,193 @@ export const DataManagementModal: React.FC<DataManagementModalProps> = ({
                   <p className="text-[11px] text-emerald-300/90 leading-relaxed">
                     로컬 저장소(IndexedDB)에 안전하게 저장되었습니다.
                   </p>
+                </div>
+              )}
+            </div>
+          ) : activeTab === 'visits' ? (
+            <div className="space-y-3">
+              {/* Summary Strip */}
+              <div className="grid grid-cols-3 gap-2">
+                <div className="p-2.5 rounded-xl bg-stone-800/60 border border-stone-700/70">
+                  <div className="text-[10px] text-stone-400 font-semibold">방문록 일자</div>
+                  <div className="mt-0.5 text-base font-extrabold text-white font-mono tabular-nums">
+                    {visitDateGroups.length}
+                    <span className="text-xs font-semibold text-stone-400 ml-0.5">일</span>
+                  </div>
+                </div>
+                <div className="p-2.5 rounded-xl bg-stone-800/60 border border-stone-700/70">
+                  <div className="text-[10px] text-stone-400 font-semibold">기록된 일기</div>
+                  <div className="mt-0.5 text-base font-extrabold text-amber-400 font-mono tabular-nums">
+                    {totalDiariesWithVisits}
+                    <span className="text-xs font-semibold text-amber-300/80 ml-0.5">개</span>
+                  </div>
+                </div>
+                <div className="p-2.5 rounded-xl bg-stone-800/60 border border-stone-700/70">
+                  <div className="text-[10px] text-stone-400 font-semibold">총 등록 건수</div>
+                  <div className="mt-0.5 text-base font-extrabold text-emerald-400 font-mono tabular-nums">
+                    {totalVisitsCount}
+                    <span className="text-xs font-semibold text-emerald-300/80 ml-0.5">건</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Sort & Refresh Controls */}
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] text-stone-400">
+                  일자별 방문록이 기록된 일기와 등록 건수
+                </span>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setVisitsSortOrder((prev) => (prev === 'desc' ? 'asc' : 'desc'))
+                    }
+                    className="min-h-[32px] px-2.5 py-1 rounded-lg bg-stone-800 hover:bg-stone-700 border border-stone-700 text-stone-200 text-[11px] font-semibold transition flex items-center gap-1 cursor-pointer"
+                  >
+                    <ArrowUpDown className="w-3 h-3" />
+                    <span>{visitsSortOrder === 'desc' ? '최근 일자순' : '오래된 순'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={loadVisitsOverview}
+                    disabled={visitsLoading}
+                    aria-label="방문록 새로고침"
+                    className="min-h-[32px] px-2 py-1 rounded-lg bg-stone-800 hover:bg-stone-700 border border-stone-700 text-stone-200 text-[11px] font-semibold transition flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                  >
+                    <RefreshCw className={`w-3 h-3 ${visitsLoading ? 'animate-spin' : ''}`} />
+                  </button>
+                </div>
+              </div>
+
+              {/* List by Date */}
+              {visitsLoading && visitDateGroups.length === 0 ? (
+                <div className="py-10 flex flex-col items-center justify-center gap-2 text-stone-400">
+                  <Loader2 className="w-5 h-5 animate-spin text-emerald-400" />
+                  <span className="text-xs">일자별 방문록 현황을 불러오는 중...</span>
+                </div>
+              ) : visitDateGroups.length === 0 ? (
+                <div className="py-10 px-4 rounded-xl bg-stone-800/40 border border-stone-700/60 text-center space-y-1.5">
+                  <MessageSquareText className="w-7 h-7 text-stone-500 mx-auto" />
+                  <p className="text-xs font-bold text-stone-300">방문록이 기록된 일기가 아직 없습니다</p>
+                  <p className="text-[11px] text-stone-500">
+                    일기 상세 화면에서 방문 기록을 남기면 이곳에 일자별 건수가 집계됩니다.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {visitDateGroups.map((group) => (
+                    <div
+                      key={group.date}
+                      className="rounded-xl bg-stone-800/50 border border-stone-700/70 overflow-hidden"
+                    >
+                      {/* Date Group Header */}
+                      <div className="px-3 py-2 bg-stone-800/90 border-b border-stone-700/60 flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 text-xs font-bold text-white font-mono tabular-nums">
+                          <Calendar className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                          <span>{group.date}</span>
+                        </div>
+                        <div className="text-[11px] font-semibold text-stone-300 font-mono tabular-nums">
+                          일기 {group.items.length}개 ·{' '}
+                          <span className="text-emerald-400 font-bold">등록 {group.totalCount}건</span>
+                        </div>
+                      </div>
+
+                      {/* Diaries on this date */}
+                      <div className="divide-y divide-stone-800/80">
+                        {group.items.map(({ diary, count, records }) => {
+                          const isExpanded = Boolean(expandedVisitDiaryIds[diary.id]);
+                          const displayTitle =
+                            (diary.title || '').trim() ||
+                            (diary.location?.region || '').trim() ||
+                            '제목 없는 일기';
+
+                          return (
+                            <div key={diary.id} className="px-3 py-2.5 space-y-2">
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center gap-1.5 min-w-0">
+                                    {records.length > 0 && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setExpandedVisitDiaryIds((prev) => ({
+                                            ...prev,
+                                            [diary.id]: !prev[diary.id],
+                                          }))
+                                        }
+                                        className="p-0.5 rounded text-stone-400 hover:text-white hover:bg-stone-700 transition shrink-0 cursor-pointer"
+                                        aria-label={isExpanded ? '방문록 접기' : '방문록 펼치기'}
+                                      >
+                                        {isExpanded ? (
+                                          <ChevronDown className="w-3.5 h-3.5" />
+                                        ) : (
+                                          <ChevronRight className="w-3.5 h-3.5" />
+                                        )}
+                                      </button>
+                                    )}
+                                    <span className="text-xs font-bold text-stone-100 truncate">
+                                      {displayTitle}
+                                    </span>
+                                  </div>
+                                  <div className="text-[11px] text-stone-400 truncate pl-0.5 mt-0.5">
+                                    {(diary.time || '').slice(0, 5)}
+                                    {diary.location?.region ? ` · ${diary.location.region}` : ''}
+                                  </div>
+                                </div>
+
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <span className="px-2 py-0.5 rounded-lg text-[11px] font-bold font-mono tabular-nums bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                                    {count}건
+                                  </span>
+                                  {onOpenDiaryVisits && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        onClose();
+                                        onOpenDiaryVisits(diary);
+                                      }}
+                                      className="min-h-[28px] px-2 py-1 rounded-lg bg-stone-700/80 hover:bg-amber-600 text-stone-200 hover:text-white text-[11px] font-semibold transition flex items-center gap-1 cursor-pointer"
+                                    >
+                                      <span>보기</span>
+                                      <ExternalLink className="w-3 h-3" />
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+
+                              {isExpanded && records.length > 0 && (
+                                <div className="ml-2 pl-2.5 border-l border-stone-700 space-y-1.5">
+                                  {records.map((visit) => (
+                                    <div
+                                      key={visit.id}
+                                      className="p-2 rounded-lg bg-stone-900/70 border border-stone-800 text-[11px] space-y-0.5"
+                                    >
+                                      <div className="flex items-center justify-between gap-2">
+                                        <span className="font-semibold text-amber-300 truncate">
+                                          {visit.reaction} {visit.visitorName || '방문자'}
+                                        </span>
+                                        <span className="text-[10px] text-stone-500 font-mono tabular-nums shrink-0">
+                                          {new Date(visit.visitedAt).toLocaleString('ko-KR', {
+                                            month: '2-digit',
+                                            day: '2-digit',
+                                            hour: '2-digit',
+                                            minute: '2-digit',
+                                          })}
+                                        </span>
+                                      </div>
+                                      <p className="text-stone-300 leading-snug break-words">
+                                        {visit.message}
+                                      </p>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ))}
                 </div>
               )}
             </div>

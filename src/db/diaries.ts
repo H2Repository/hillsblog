@@ -365,7 +365,28 @@ export async function upsertDiaryMetadataForUser(
       throw new Error('다른 사용자의 일기를 수정할 수 없습니다.');
     }
 
-    const totalCount = input.photos.length;
+    // Deduplicate photoId entries while preserving order
+    const seenPhotoIds = new Set<string>();
+    const normalizedInputPhotos: UpsertPhotoMetaInput[] = [];
+    for (const rawPhoto of input.photos) {
+      const pid = String(rawPhoto?.photoId || '').trim();
+      if (!pid || seenPhotoIds.has(pid)) continue;
+      seenPhotoIds.add(pid);
+      const safeThumb =
+        typeof rawPhoto.thumbnailUrl === 'string' &&
+        rawPhoto.thumbnailUrl.startsWith('data:image/') &&
+        rawPhoto.thumbnailUrl.length <= 60_000
+          ? rawPhoto.thumbnailUrl
+          : undefined;
+      normalizedInputPhotos.push({
+        ...rawPhoto,
+        photoId: pid,
+        orderIndex: normalizedInputPhotos.length,
+        thumbnailUrl: safeThumb,
+      });
+    }
+
+    const totalCount = normalizedInputPhotos.length;
 
     await db
       .insert(diaries)
@@ -420,7 +441,7 @@ export async function upsertDiaryMetadataForUser(
         },
       });
 
-    const keepPhotoIds = input.photos.map((p) => p.photoId);
+    const keepPhotoIds = normalizedInputPhotos.map((p) => p.photoId);
     if (keepPhotoIds.length === 0) {
       await db
         .delete(diaryPhotos)
@@ -453,7 +474,7 @@ export async function upsertDiaryMetadataForUser(
     const missingPhotoIds: string[] = [];
     const photoSigs: Record<string, string> = {};
 
-    for (const p of input.photos) {
+    for (const p of normalizedInputPhotos) {
       const rowId = `${input.id}__${p.photoId}`;
       const prev = existingMap.get(p.photoId);
       const caption = p.caption || '';
@@ -495,7 +516,11 @@ export async function upsertDiaryMetadataForUser(
         continue;
       }
 
-      if (prev && prev.contentSig === p.contentSig && prev.byteSize > 0) {
+      if (
+        prev &&
+        prev.byteSize > 0 &&
+        (prev.contentSig === p.contentSig || p.contentSig === '__KEEP_SERVER_BINARY__')
+      ) {
         // Binary photo is already stored identically; update only lightweight metadata
         await db
           .update(diaryPhotos)
@@ -507,7 +532,7 @@ export async function upsertDiaryMetadataForUser(
             ...(p.thumbnailUrl ? { thumbnailUrl: p.thumbnailUrl } : {}),
           })
           .where(and(eq(diaryPhotos.id, rowId), eq(diaryPhotos.userId, userId)));
-        photoSigs[p.photoId] = formatPhotoFullSig(p.contentSig, isCover, p.orderIndex, caption);
+        photoSigs[p.photoId] = formatPhotoFullSig(prev.contentSig, isCover, p.orderIndex, caption);
       } else {
         missingPhotoIds.push(p.photoId);
       }
@@ -539,6 +564,9 @@ export async function upsertDiaryPhotoBinaryForUser(
   imageBuffer: Buffer
 ): Promise<string> {
   try {
+    if (!imageBuffer || imageBuffer.length === 0) {
+      throw new Error('업로드할 사진 데이터가 비어 있습니다.');
+    }
     const owned = await db
       .select({ id: diaries.id })
       .from(diaries)
@@ -548,6 +576,8 @@ export async function upsertDiaryPhotoBinaryForUser(
       throw new Error('일기를 찾을 수 없거나 권한이 없습니다.');
     }
 
+    const safeMimeType =
+      meta.mimeType && meta.mimeType.startsWith('image/') ? meta.mimeType.slice(0, 64) : 'image/jpeg';
     const rowId = `${diaryId}__${photoId}`;
     await db
       .insert(diaryPhotos)
@@ -560,7 +590,7 @@ export async function upsertDiaryPhotoBinaryForUser(
         caption: meta.caption,
         timestamp: meta.timestamp,
         isCover: meta.isCover,
-        mimeType: meta.mimeType,
+        mimeType: safeMimeType,
         byteSize: imageBuffer.length,
         contentSig: meta.contentSig,
         thumbnailUrl: meta.thumbnailUrl || null,
@@ -574,7 +604,7 @@ export async function upsertDiaryPhotoBinaryForUser(
           caption: meta.caption,
           timestamp: meta.timestamp,
           isCover: meta.isCover,
-          mimeType: meta.mimeType,
+          mimeType: safeMimeType,
           byteSize: imageBuffer.length,
           contentSig: meta.contentSig,
           ...(meta.thumbnailUrl ? { thumbnailUrl: meta.thumbnailUrl } : {}),
@@ -585,7 +615,7 @@ export async function upsertDiaryPhotoBinaryForUser(
 
     return formatPhotoFullSig(meta.contentSig, meta.isCover, meta.orderIndex, meta.caption);
   } catch (error) {
-    if (error instanceof Error && error.message === '일기를 찾을 수 없거나 권한이 없습니다.') {
+    if (error instanceof Error && (error.message === '일기를 찾을 수 없거나 권한이 없습니다.' || error.message === '업로드할 사진 데이터가 비어 있습니다.')) {
       throw error;
     }
     console.error('Failed to store diary photo binary:', error);

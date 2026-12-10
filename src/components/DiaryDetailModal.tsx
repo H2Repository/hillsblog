@@ -404,7 +404,7 @@ export const DiaryDetailModal: React.FC<DiaryDetailModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 overflow-y-auto bg-stone-950/75 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4">
-      <div className="relative w-full max-w-3xl bg-white rounded-2xl shadow-2xl border border-stone-200 overflow-hidden my-auto max-h-[95dvh] flex flex-col">
+      <div className="relative w-full max-w-3xl bg-white dark:bg-stone-900 rounded-2xl shadow-2xl border border-stone-200 dark:border-stone-800 overflow-hidden my-auto max-h-[95dvh] flex flex-col">
         {/* Header bar */}
         <div className="px-3 sm:px-6 py-2.5 sm:py-3.5 bg-stone-900 text-white flex items-center justify-between border-b border-stone-800 gap-2">
           <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0">
@@ -574,13 +574,13 @@ export const DiaryDetailModal: React.FC<DiaryDetailModalProps> = ({
 
           {/* Photo Thumbnail Strip if multiple photos */}
           {validPhotos.length > 1 && (
-            <div className="px-6 py-3 bg-stone-100/70 border-b border-stone-200 flex items-center gap-2.5 overflow-x-auto">
+            <div className="px-6 py-3 bg-stone-100/70 dark:bg-stone-800/70 border-b border-stone-200 dark:border-stone-800 flex items-center gap-2.5 overflow-x-auto">
               {validPhotos.map((photo, idx) => (
                 <button
                   key={photo.id || idx}
                   type="button"
                   onClick={() => onOpenPhotoLightbox(validPhotos, idx)}
-                  className="w-16 h-16 rounded-xl overflow-hidden border-2 border-white shadow-sm shrink-0 hover:opacity-90 hover:scale-105 transition cursor-pointer"
+                  className="w-16 h-16 rounded-xl overflow-hidden border-2 border-white dark:border-stone-700 shadow-sm shrink-0 hover:opacity-90 hover:scale-105 transition cursor-pointer"
                   title={photo.caption || `사진 ${idx + 1}`}
                 >
                   <DetailThumbImage
@@ -598,14 +598,14 @@ export const DiaryDetailModal: React.FC<DiaryDetailModalProps> = ({
           <div className="p-6 sm:p-8 space-y-6">
             {/* Title & Metadata row */}
             <div>
-              <div className="flex flex-wrap items-center gap-2 text-xs text-stone-500 mb-2">
-                <span className="flex items-center gap-1 font-semibold text-amber-700 bg-amber-50 px-2 py-0.5 rounded">
+              <div className="flex flex-wrap items-center gap-2 text-xs text-stone-500 dark:text-stone-400 mb-2">
+                <span className="flex items-center gap-1 font-semibold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/50 px-2 py-0.5 rounded">
                   <MapPin className="w-3.5 h-3.5" />
                   {displayDiary.location.region}
                 </span>
 
                 <span className="flex items-center gap-1">
-                  <WeatherIcon className="w-3.5 h-3.5 text-amber-600" />
+                  <WeatherIcon className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
                   {weatherIcons[displayDiary.weather]?.label}
                 </span>
 
@@ -618,14 +618,14 @@ export const DiaryDetailModal: React.FC<DiaryDetailModalProps> = ({
                       className={`w-3.5 h-3.5 ${
                         s <= displayDiary.rating
                           ? 'text-amber-500 fill-amber-500'
-                          : 'text-stone-300'
+                          : 'text-stone-300 dark:text-stone-600'
                       }`}
                     />
                   ))}
                 </div>
 
                 {displayDiary.location.isRealtimeGps && (
-                  <span className="ml-auto text-[11px] text-emerald-600 font-medium flex items-center gap-1 bg-emerald-50 px-2 py-0.5 rounded">
+                  <span className="ml-auto text-[11px] text-emerald-600 dark:text-emerald-300 font-medium flex items-center gap-1 bg-emerald-50 dark:bg-emerald-950/50 px-2 py-0.5 rounded">
                     🟢 {t('realtimeGpsLinked')}
                   </span>
                 )}
@@ -633,10 +633,10 @@ export const DiaryDetailModal: React.FC<DiaryDetailModalProps> = ({
 
               {/* Translation notice */}
               {language !== 'ko' && !showOriginal && (
-                <div className="inline-flex items-center gap-1.5 text-[11px] text-amber-700 bg-amber-50 border border-amber-200/80 px-2.5 py-0.5 rounded-full mb-2">
+                <div className="inline-flex items-center gap-1.5 text-[11px] text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/50 border border-amber-200/80 dark:border-amber-800/60 px-2.5 py-0.5 rounded-full mb-2">
                   {isTranslating ? (
                     <>
-                      <Loader2 className="w-3 h-3 animate-spin text-amber-600" />
+                      <Loader2 className="w-3 h-3 animate-spin text-amber-600 dark:text-amber-400" />
                       <span>{language === 'es' ? 'Traduciendo...' : language === 'en' ? 'Translating...' : language === 'ja' ? '翻訳中...' : language === 'vi' ? 'Đang dịch...' : '번역 중...'}</span>
                     </>
                   ) : (
@@ -648,23 +648,23 @@ export const DiaryDetailModal: React.FC<DiaryDetailModalProps> = ({
                 </div>
               )}
 
-              <h1 className="text-xl sm:text-2xl font-bold text-stone-900 leading-snug tracking-tight mb-3">
+              <h1 className="text-xl sm:text-2xl font-bold text-stone-900 dark:text-stone-100 leading-snug tracking-tight mb-3">
                 {displayDiary.title}
               </h1>
             </div>
 
             {/* Story Paragraphs */}
-            <div className="prose prose-stone max-w-none text-stone-700 text-sm sm:text-base leading-relaxed whitespace-pre-line font-serif">
+            <div className="prose prose-stone dark:prose-invert max-w-none text-stone-700 dark:text-stone-200 text-sm sm:text-base leading-relaxed whitespace-pre-line font-serif">
               {displayDiary.content}
             </div>
 
             {/* Mood Tags */}
             {displayDiary.moodTags.length > 0 && (
-              <div className="flex flex-wrap gap-1.5 pt-2 border-t border-stone-200">
+              <div className="flex flex-wrap gap-1.5 pt-2 border-t border-stone-200 dark:border-stone-800">
                 {displayDiary.moodTags.map((tag) => (
                   <span
                     key={tag}
-                    className="text-xs px-2.5 py-1 rounded-full bg-stone-100 text-stone-600 font-medium"
+                    className="text-xs px-2.5 py-1 rounded-full bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300 font-medium"
                   >
                     {tag}
                   </span>
@@ -673,54 +673,54 @@ export const DiaryDetailModal: React.FC<DiaryDetailModalProps> = ({
             )}
 
             {/* Regional Insights Block (지역 정보 & 여행자 맞춤 팁) */}
-            <div className="rounded-2xl bg-amber-50/70 border border-amber-200/90 p-5 space-y-3">
+            <div className="rounded-2xl bg-amber-50/70 dark:bg-amber-950/25 border border-amber-200/90 dark:border-amber-800/50 p-5 space-y-3">
               <div className="flex items-center gap-2">
                 <div className="w-6 h-6 rounded-md bg-amber-600 text-white flex items-center justify-center text-xs">
                   <Sparkles className="w-3.5 h-3.5" />
                 </div>
-                <h3 className="text-sm font-bold text-stone-900">
+                <h3 className="text-sm font-bold text-stone-900 dark:text-stone-100">
                   {t('detailCourseGuideTitle', { region: displayDiary.location.region })}
                 </h3>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                <div className="p-3 bg-white/80 rounded-xl border border-amber-200/50">
-                  <span className="font-bold text-amber-900 block mb-1">
+                <div className="p-3 bg-white/80 dark:bg-stone-800/80 rounded-xl border border-amber-200/50 dark:border-amber-800/40">
+                  <span className="font-bold text-amber-900 dark:text-amber-300 block mb-1">
                     🚲 {t('insightWhyRecommend')}
                   </span>
-                  <p className="text-stone-700 leading-relaxed">
+                  <p className="text-stone-700 dark:text-stone-300 leading-relaxed">
                     {displayDiary.localInsights.recommendedForSolo}
                   </p>
                 </div>
 
                 {displayDiary.localInsights.localFood && (
-                  <div className="p-3 bg-white/80 rounded-xl border border-amber-200/50">
-                    <span className="font-bold text-amber-900 block mb-1">
+                  <div className="p-3 bg-white/80 dark:bg-stone-800/80 rounded-xl border border-amber-200/50 dark:border-amber-800/40">
+                    <span className="font-bold text-amber-900 dark:text-amber-300 block mb-1">
                       🍲 {t('insightFood')}
                     </span>
-                    <p className="text-stone-700 leading-relaxed">
+                    <p className="text-stone-700 dark:text-stone-300 leading-relaxed">
                       {displayDiary.localInsights.localFood}
                     </p>
                   </div>
                 )}
 
                 {displayDiary.localInsights.transportTip && (
-                  <div className="p-3 bg-white/80 rounded-xl border border-amber-200/50">
-                    <span className="font-bold text-amber-900 block mb-1">
+                  <div className="p-3 bg-white/80 dark:bg-stone-800/80 rounded-xl border border-amber-200/50 dark:border-amber-800/40">
+                    <span className="font-bold text-amber-900 dark:text-amber-300 block mb-1">
                       🚌 {t('insightTransport')}
                     </span>
-                    <p className="text-stone-700 leading-relaxed">
+                    <p className="text-stone-700 dark:text-stone-300 leading-relaxed">
                       {displayDiary.localInsights.transportTip}
                     </p>
                   </div>
                 )}
 
                 {displayDiary.localInsights.soloTravelTip && (
-                  <div className="p-3 bg-white/80 rounded-xl border border-amber-200/50">
-                    <span className="font-bold text-amber-900 block mb-1">
+                  <div className="p-3 bg-white/80 dark:bg-stone-800/80 rounded-xl border border-amber-200/50 dark:border-amber-800/40">
+                    <span className="font-bold text-amber-900 dark:text-amber-300 block mb-1">
                       💡 {t('insightTravelTip')}
                     </span>
-                    <p className="text-stone-700 leading-relaxed">
+                    <p className="text-stone-700 dark:text-stone-300 leading-relaxed">
                       {displayDiary.localInsights.soloTravelTip}
                     </p>
                   </div>
@@ -729,31 +729,31 @@ export const DiaryDetailModal: React.FC<DiaryDetailModalProps> = ({
             </div>
 
             {/* Location & Mini Map Footer */}
-            <div className="rounded-2xl border border-stone-200 p-4 bg-stone-50 flex flex-col sm:flex-row items-center gap-4">
-              <div className="w-full sm:w-44 h-32 rounded-xl overflow-hidden border border-stone-300 relative shrink-0">
+            <div className="rounded-2xl border border-stone-200 dark:border-stone-700 p-4 bg-stone-50 dark:bg-stone-800/60 flex flex-col sm:flex-row items-center gap-4">
+              <div className="w-full sm:w-44 h-32 rounded-xl overflow-hidden border border-stone-300 dark:border-stone-700 relative shrink-0">
                 <div ref={mapContainerRef} className="w-full h-full" />
               </div>
 
               <div className="flex-1 min-w-0 space-y-1.5 w-full">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <div className="flex items-center gap-1.5 text-xs text-amber-700 font-bold">
+                  <div className="flex items-center gap-1.5 text-xs text-amber-700 dark:text-amber-400 font-bold">
                     <MapPin className="w-4 h-4" />
                     <span>{t('recordedLocation')}</span>
                   </div>
                   <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${
                     (displayDiary.location.includeInDistance ?? displayDiary.includeInDistance ?? true) !== false
-                      ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
-                      : 'bg-stone-200 text-stone-700 border border-stone-300'
+                      ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-700/60'
+                      : 'bg-stone-200 dark:bg-stone-700 text-stone-700 dark:text-stone-200 border border-stone-300 dark:border-stone-600'
                   }`}>
                     {(displayDiary.location.includeInDistance ?? displayDiary.includeInDistance ?? true) !== false
                       ? '🚴 누적 주행거리 포함'
                       : '🚫 누적 주행거리 제외'}
                   </span>
                 </div>
-                <p className="text-sm font-bold text-stone-900 truncate">
+                <p className="text-sm font-bold text-stone-900 dark:text-stone-100 truncate">
                   {displayDiary.location.landmark || displayDiary.location.region}
                 </p>
-                <p className="text-xs text-stone-500 break-all">
+                <p className="text-xs text-stone-500 dark:text-stone-400 break-all">
                   {displayDiary.location.address}
                 </p>
                 <div className="pt-1">
@@ -763,7 +763,7 @@ export const DiaryDetailModal: React.FC<DiaryDetailModalProps> = ({
                       onViewOnMap(displayDiary);
                       onClose();
                     }}
-                    className="inline-flex items-center gap-1 text-xs font-semibold text-amber-600 hover:text-amber-700 hover:underline"
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-amber-600 dark:text-amber-400 hover:text-amber-700 dark:hover:text-amber-300 hover:underline cursor-pointer"
                   >
                     <MapIcon className="w-3.5 h-3.5" />
                     <span>{t('viewOnFullMap')}</span>
@@ -776,26 +776,26 @@ export const DiaryDetailModal: React.FC<DiaryDetailModalProps> = ({
             <div
               id="diary-visits-section"
               ref={visitsSectionRef}
-              className="rounded-2xl border border-stone-200 bg-white p-4 sm:p-5 space-y-4 shadow-2xs"
+              className="rounded-2xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900/80 p-4 sm:p-5 space-y-4 shadow-2xs"
             >
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <div className="w-7 h-7 rounded-lg bg-amber-100 text-amber-700 flex items-center justify-center">
+                  <div className="w-7 h-7 rounded-lg bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300 flex items-center justify-center">
                     <Footprints className="w-4 h-4" />
                   </div>
-                  <h3 className="text-sm font-bold text-stone-900">
+                  <h3 className="text-sm font-bold text-stone-900 dark:text-stone-100">
                     {t('visitSectionTitle')}
                   </h3>
                 </div>
-                <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
+                <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800/60">
                   {t('visitCountBadge', { count: visits.length })}
                 </span>
               </div>
 
               {/* Leave a Visit Form */}
-              <form onSubmit={handleSubmitVisit} className="space-y-3 bg-stone-50/80 border border-stone-200/80 rounded-xl p-3.5">
+              <form onSubmit={handleSubmitVisit} className="space-y-3 bg-stone-50/80 dark:bg-stone-800/60 border border-stone-200/80 dark:border-stone-700 rounded-xl p-3.5">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <span className="text-[11px] font-semibold text-stone-600">
+                  <span className="text-[11px] font-semibold text-stone-600 dark:text-stone-300">
                     {t('visitReactionLabel')}
                   </span>
                   <div className="flex items-center gap-1.5">
@@ -806,8 +806,8 @@ export const DiaryDetailModal: React.FC<DiaryDetailModalProps> = ({
                         onClick={() => setVisitReaction(emoji)}
                         className={`w-8 h-8 rounded-lg text-base flex items-center justify-center border transition cursor-pointer ${
                           visitReaction === emoji
-                            ? 'bg-amber-100 border-amber-400 shadow-2xs scale-105'
-                            : 'bg-white border-stone-200 hover:bg-stone-100'
+                            ? 'bg-amber-100 dark:bg-amber-900/50 border-amber-400 dark:border-amber-500 shadow-2xs scale-105'
+                            : 'bg-white dark:bg-stone-800 border-stone-200 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-700'
                         }`}
                         aria-pressed={visitReaction === emoji}
                       >
@@ -824,10 +824,10 @@ export const DiaryDetailModal: React.FC<DiaryDetailModalProps> = ({
                     onChange={(e) => setVisitMessage(e.target.value)}
                     maxLength={300}
                     placeholder={t('visitMessagePlaceholder')}
-                    className="w-full px-3 py-2 text-sm sm:text-xs rounded-lg border border-stone-300 bg-white focus:outline-none focus:ring-2 focus:ring-amber-500/40 resize-y min-h-[58px]"
+                    className="w-full px-3 py-2 text-sm sm:text-xs rounded-lg border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-900 text-stone-900 dark:text-stone-100 dark:placeholder:text-stone-500 focus:outline-none focus:ring-2 focus:ring-amber-500/40 resize-y min-h-[58px]"
                   />
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] text-stone-400">
+                    <span className="text-[11px] text-stone-400 dark:text-stone-500">
                       {visitMessage.length}/300
                     </span>
                     <button
@@ -846,10 +846,10 @@ export const DiaryDetailModal: React.FC<DiaryDetailModalProps> = ({
                 </div>
 
                 {visitError && (
-                  <p className="text-xs text-rose-600 font-medium">{visitError}</p>
+                  <p className="text-xs text-rose-600 dark:text-rose-400 font-medium">{visitError}</p>
                 )}
                 {visitLocalNotice && (
-                  <p className="text-[11px] text-amber-700 font-medium">{t('visitLocalDraftNotice')}</p>
+                  <p className="text-[11px] text-amber-700 dark:text-amber-300 font-medium">{t('visitLocalDraftNotice')}</p>
                 )}
               </form>
 
@@ -859,7 +859,7 @@ export const DiaryDetailModal: React.FC<DiaryDetailModalProps> = ({
                   <Loader2 className="w-4 h-4 animate-spin" />
                 </div>
               ) : visits.length === 0 ? (
-                <div className="text-center py-5 text-xs text-stone-400 bg-stone-50/50 rounded-xl border border-dashed border-stone-200">
+                <div className="text-center py-5 text-xs text-stone-400 dark:text-stone-500 bg-stone-50/50 dark:bg-stone-800/40 rounded-xl border border-dashed border-stone-200 dark:border-stone-700">
                   {t('visitEmpty')}
                 </div>
               ) : (
@@ -867,14 +867,14 @@ export const DiaryDetailModal: React.FC<DiaryDetailModalProps> = ({
                   {visits.map((visit) => (
                     <div
                       key={visit.id}
-                      className="flex items-start gap-2.5 p-3 rounded-xl bg-stone-50/80 border border-stone-200/70"
+                      className="flex items-start gap-2.5 p-3 rounded-xl bg-stone-50/80 dark:bg-stone-800/70 border border-stone-200/70 dark:border-stone-700"
                     >
-                      <span className="w-8 h-8 rounded-lg bg-white border border-stone-200 flex items-center justify-center text-base shrink-0">
+                      <span className="w-8 h-8 rounded-lg bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-700 flex items-center justify-center text-base shrink-0">
                         {visit.reaction || '👣'}
                       </span>
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center justify-between gap-2">
-                          <span className="text-[11px] text-stone-400">
+                          <span className="text-[11px] text-stone-400 dark:text-stone-500">
                             {formatVisitTimestamp(visit.visitedAt)}
                           </span>
                           {isAdmin && (
@@ -882,7 +882,7 @@ export const DiaryDetailModal: React.FC<DiaryDetailModalProps> = ({
                               type="button"
                               onClick={() => handleDeleteVisit(visit.id)}
                               disabled={deletingVisitId === visit.id}
-                              className="p-1 rounded text-stone-400 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer disabled:opacity-50 shrink-0"
+                              className="p-1 rounded text-stone-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50 transition cursor-pointer disabled:opacity-50 shrink-0"
                               title={t('visitDeleteAria')}
                               aria-label={t('visitDeleteAria')}
                             >
@@ -894,7 +894,7 @@ export const DiaryDetailModal: React.FC<DiaryDetailModalProps> = ({
                             </button>
                           )}
                         </div>
-                        <p className="text-xs text-stone-700 mt-1 whitespace-pre-wrap break-words leading-relaxed">
+                        <p className="text-xs text-stone-700 dark:text-stone-200 mt-1 whitespace-pre-wrap break-words leading-relaxed">
                           {visit.message}
                         </p>
                       </div>

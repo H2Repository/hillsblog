@@ -68,8 +68,10 @@ function computePhotoFullSig(photo: TravelPhoto, order: number): string {
 function buildDiaryPhotoSigs(photos: TravelPhoto[]): Record<string, string> {
   const sigs: Record<string, string> = {};
   photos.forEach((p, idx) => {
-    if (p?.id && p?.url && !p.isThumbnailOnly) {
-      sigs[p.id] = computePhotoFullSig(p, idx);
+    const pid = p?.id || `photo_${idx}`;
+    const url = String(p?.url || '');
+    if (url && !p?.isThumbnailOnly && !url.startsWith('/api/')) {
+      sigs[pid] = computePhotoFullSig(p, idx);
     }
   });
   return sigs;
@@ -319,10 +321,43 @@ export function getDiaryServerStatus(
   return 'synced';
 }
 
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit = {},
+  timeoutMs: number = 25_000
+): Promise<Response> {
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const externalSignal = init.signal;
+  if (controller && externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort();
+    } else {
+      externalSignal.addEventListener('abort', () => controller.abort(), { once: true });
+    }
+  }
+  const timerId = controller
+    ? window.setTimeout(() => controller.abort(), timeoutMs)
+    : null;
+  try {
+    return await fetch(url, {
+      ...init,
+      signal: controller ? controller.signal : init.signal,
+    });
+  } catch (err: any) {
+    if (err?.name === 'AbortError') {
+      throw new Error('서버 요청 시간이 초과되었습니다. 네트워크 상태를 확인해 주세요.');
+    }
+    throw err;
+  } finally {
+    if (timerId !== null) window.clearTimeout(timerId);
+  }
+}
+
 async function fetchPublicOrAuth(
   url: string,
   getIdToken?: IdTokenGetter,
-  init: RequestInit = {}
+  init: RequestInit = {},
+  timeoutMs: number = 25_000
 ): Promise<Response> {
   const headers = new Headers(init.headers || {});
   if (getIdToken) {
@@ -331,13 +366,14 @@ async function fetchPublicOrAuth(
       headers.set('Authorization', `Bearer ${token}`);
     }
   }
-  return fetch(url, { cache: init.cache ?? 'no-store', ...init, headers });
+  return fetchWithTimeout(url, { cache: init.cache ?? 'no-store', ...init, headers }, timeoutMs);
 }
 
 async function fetchWithAuth(
   url: string,
   getIdToken: IdTokenGetter,
-  init: RequestInit = {}
+  init: RequestInit = {},
+  timeoutMs: number = 25_000
 ): Promise<Response> {
   const token = await getIdToken();
   if (!token) {
@@ -347,12 +383,12 @@ async function fetchWithAuth(
   const headers = new Headers(init.headers || {});
   headers.set('Authorization', `Bearer ${token}`);
 
-  let res = await fetch(url, { ...init, headers });
+  let res = await fetchWithTimeout(url, { ...init, headers }, timeoutMs);
   if (res.status === 401) {
     const refreshed = await getIdToken(true);
     if (refreshed) {
       headers.set('Authorization', `Bearer ${refreshed}`);
-      res = await fetch(url, { ...init, headers });
+      res = await fetchWithTimeout(url, { ...init, headers }, timeoutMs);
     }
   }
   return res;
@@ -388,11 +424,24 @@ function blobToDataUrl(blob: Blob): Promise<string> {
   });
 }
 
+function safeEncodeHeader(value: string, maxChars: number = 120): string {
+  const safe = Array.from(String(value || '')).slice(0, maxChars).join('');
+  try {
+    return encodeURIComponent(safe);
+  } catch {
+    return encodeURIComponent(safe.replace(/[\uD800-\uDFFF]/g, ''));
+  }
+}
+
 async function parseErrorResponse(res: Response, fallback: string): Promise<string> {
   try {
     const data = await res.json();
     if (data?.error) return String(data.error);
   } catch {}
+  if (res.status === 413) return '업로드 용량이 서버 허용 한도를 초과했습니다.';
+  if (res.status === 502 || res.status === 503 || res.status === 504) {
+    return `서버가 일시적으로 응답하지 않습니다 (HTTP ${res.status}).`;
+  }
   return `${fallback} (HTTP ${res.status})`;
 }
 
@@ -403,32 +452,58 @@ export async function upsertDiaryToServer(
   updatedDiary: DiaryEntry;
   meta: ServerDiaryMeta;
 }> {
-  const validPhotos = filterValidPhotos(diary.photos);
+  const rawValidPhotos = filterValidPhotos(diary.photos);
+  const usedIds = new Set<string>();
+  const validPhotos = rawValidPhotos.map((p, idx) => {
+    let pid = (p.id || `photo_${idx}`).trim();
+    if (!pid || usedIds.has(pid)) {
+      pid = `photo_${idx}_${Date.now().toString(36).slice(-4)}`;
+    }
+    usedIds.add(pid);
+    return pid === p.id ? p : { ...p, id: pid };
+  });
+
   const photosMeta = await Promise.all(
     validPhotos.map(async (photo, idx) => {
-      const isDataUrl = photo.url.startsWith('data:image/');
-      let thumb = photo.thumbnailUrl;
+      const isServerStub = Boolean(photo.isThumbnailOnly) || photo.url.startsWith('/api/');
+      const isDataUrl = !isServerStub && photo.url.startsWith('data:image/');
+      const existingValidThumb =
+        typeof photo.thumbnailUrl === 'string' &&
+        photo.thumbnailUrl.startsWith('data:image/') &&
+        photo.thumbnailUrl.length <= 45_000
+          ? photo.thumbnailUrl
+          : undefined;
+
+      let thumb = existingValidThumb;
       if (isDataUrl && !thumb) {
         try {
-          thumb = await createThumbnail(photo.url, 240, 0.62);
-          if (thumb.length > 24_000) {
-            thumb = await createThumbnail(photo.url, 180, 0.5);
+          const generated = await createThumbnail(photo.url, 240, 0.62);
+          if (generated && generated.startsWith('data:image/') && generated.length <= 28_000) {
+            thumb = generated;
+          } else {
+            const smaller = await createThumbnail(photo.url, 180, 0.5);
+            thumb = smaller && smaller.startsWith('data:image/') && smaller.length <= 45_000 ? smaller : undefined;
           }
         } catch {
           thumb = undefined;
         }
       }
+
+      const mimeMatch = isDataUrl ? photo.url.match(/^data:(image\/[a-zA-Z0-9.+-]+);/) : null;
+      const detectedMime = mimeMatch?.[1]?.toLowerCase() || 'image/jpeg';
+
       return {
         photoId: photo.id || `photo_${idx}`,
         orderIndex: idx,
         caption: photo.caption || '',
         timestamp: photo.timestamp || new Date().toISOString(),
         isCover: Boolean(photo.isCover),
-        mimeType: 'image/jpeg',
-        contentSig: computePhotoContentSig(photo.url),
-        thumbnailUrl: thumb,
-        externalUrl: isDataUrl ? undefined : photo.url,
+        mimeType: detectedMime,
+        contentSig: isServerStub ? '__KEEP_SERVER_BINARY__' : computePhotoContentSig(photo.url),
+        thumbnailUrl: isServerStub ? (photo.thumbnailUrl || undefined) : thumb,
+        externalUrl: isServerStub || isDataUrl ? undefined : photo.url,
         _originalPhoto: photo,
+        _isServerStub: isServerStub,
       };
     })
   );
@@ -448,14 +523,14 @@ export async function upsertDiaryToServer(
     createdAt: diary.createdAt || nowTs,
     updatedAt: nowTs,
     isModified: Boolean(diary.isModified),
-    photos: photosMeta.map(({ _originalPhoto, ...rest }) => rest),
+    photos: photosMeta.map(({ _originalPhoto, _isServerStub, ...rest }) => rest),
   };
 
   const metaRes = await fetchWithAuth(`/api/diaries/${encodeURIComponent(diary.id)}`, getIdToken, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
-  });
+  }, 30_000);
 
   if (!metaRes.ok) {
     throw new Error(await parseErrorResponse(metaRes, '일기 메타데이터 저장 실패'));
@@ -472,27 +547,53 @@ export async function upsertDiaryToServer(
 
   // Upload ONLY new/changed binary photos individually (raw binary, zero Base64 overhead)
   for (const item of photosMeta) {
-    if (!missingSet.has(item.photoId)) continue;
+    if (!missingSet.has(item.photoId) || item._isServerStub) continue;
     const rawUrl = item._originalPhoto.url;
     if (!rawUrl.startsWith('data:image/')) continue;
 
     const { blob, mimeType } = dataUrlToBlob(rawUrl);
-    const uploadRes = await fetchWithAuth(
-      `/api/diaries/${encodeURIComponent(diary.id)}/photos/${encodeURIComponent(item.photoId)}`,
-      getIdToken,
-      {
-        method: 'PUT',
-        headers: {
-          'Content-Type': mimeType,
-          'x-photo-order': String(item.orderIndex),
-          'x-photo-cover': item.isCover ? 'true' : 'false',
-          'x-photo-sig': encodeURIComponent(item.contentSig),
-          'x-photo-caption': encodeURIComponent(item.caption.slice(0, 120)),
-          'x-photo-timestamp': encodeURIComponent(item.timestamp),
-        },
-        body: blob,
+    if (!blob || blob.size === 0) {
+      throw new Error(`사진(${item.photoId}) 데이터가 비어 있어 업로드할 수 없습니다.`);
+    }
+    const safeContentType = mimeType && mimeType.startsWith('image/') ? mimeType : 'image/jpeg';
+
+    let uploadRes: Response | null = null;
+    let lastUploadErr: unknown = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        uploadRes = await fetchWithAuth(
+          `/api/diaries/${encodeURIComponent(diary.id)}/photos/${encodeURIComponent(item.photoId)}`,
+          getIdToken,
+          {
+            method: 'PUT',
+            headers: {
+              'Content-Type': safeContentType,
+              'x-photo-order': String(item.orderIndex),
+              'x-photo-cover': item.isCover ? 'true' : 'false',
+              'x-photo-sig': safeEncodeHeader(item.contentSig, 128),
+              'x-photo-caption': safeEncodeHeader(item.caption, 120),
+              'x-photo-timestamp': safeEncodeHeader(item.timestamp, 64),
+            },
+            body: blob,
+          },
+          60_000
+        );
+        if (uploadRes.ok || (uploadRes.status < 502 && uploadRes.status !== 429)) {
+          break;
+        }
+      } catch (err) {
+        lastUploadErr = err;
       }
-    );
+      if (attempt === 0) {
+        await new Promise((resolve) => setTimeout(resolve, 600));
+      }
+    }
+
+    if (!uploadRes) {
+      throw lastUploadErr instanceof Error
+        ? lastUploadErr
+        : new Error(`사진(${item.photoId}) 업로드 중 네트워크 오류가 발생했습니다.`);
+    }
 
     if (!uploadRes.ok) {
       throw new Error(await parseErrorResponse(uploadRes, `사진(${item.photoId}) 업로드 실패`));
@@ -516,13 +617,26 @@ export async function upsertDiaryToServer(
     }
   }
 
+  const normalizedPhotos = validPhotos.map((p, idx) => ({
+    ...p,
+    id: p.id || `photo_${idx}`,
+  }));
+  const hasStubPhotos = normalizedPhotos.some(
+    (p) => Boolean(p.isThumbnailOnly) || p.url.startsWith('/api/')
+  );
+
   const updatedDiary: DiaryEntry = {
     ...diary,
+    photos: normalizedPhotos,
     updatedAt: nowTs,
     isModified: false,
     localSyncStatus: 'synced',
-    totalPhotosCount: validPhotos.length,
-    hasSubcollectionPhotos: validPhotos.some((p) => p.url.startsWith('data:image/')),
+    totalPhotosCount: hasStubPhotos
+      ? Math.max(diary.totalPhotosCount || 0, normalizedPhotos.length)
+      : normalizedPhotos.length,
+    hasSubcollectionPhotos: normalizedPhotos.some(
+      (p) => p.url.startsWith('data:image/') || Boolean(p.isThumbnailOnly) || p.url.startsWith('/api/')
+    ),
   };
 
   const serverMeta: ServerDiaryMeta = {
@@ -673,14 +787,16 @@ export async function hydrateDiaryPhotosFromServer(
 
       const existingById = new Map(
         filterValidPhotos(diary.photos)
-          .filter((p) => !p.isThumbnailOnly)
+          .filter((p) => !p.isThumbnailOnly && !p.url.startsWith('/api/'))
           .map((p) => [p.id, p])
       );
+      const consumedLocalIds = new Set<string>();
 
       const hydratedPhotos: TravelPhoto[] = [];
       for (const row of rows) {
         const localFull = existingById.get(row.photoId);
         if (localFull && isValidPhotoUrl(localFull.url)) {
+          consumedLocalIds.add(row.photoId);
           hydratedPhotos.push({
             ...localFull,
             caption: row.caption || localFull.caption,
@@ -706,7 +822,9 @@ export async function hydrateDiaryPhotosFromServer(
         if (row.byteSize > 0) {
           const binRes = await fetchPublicOrAuth(
             `/api/diaries/${encodeURIComponent(diary.id)}/photos/${encodeURIComponent(row.photoId)}/binary`,
-            getIdToken
+            getIdToken,
+            {},
+            45_000
           );
           if (binRes.ok) {
             const blob = await binRes.blob();
@@ -734,6 +852,13 @@ export async function hydrateDiaryPhotosFromServer(
             thumbnailUrl: row.thumbnailUrl,
             isThumbnailOnly: true,
           });
+        }
+      }
+
+      // Preserve any newly attached local photos that were not on the server yet
+      for (const [localId, localPhoto] of existingById.entries()) {
+        if (!consumedLocalIds.has(localId) && isValidPhotoUrl(localPhoto.url)) {
+          hydratedPhotos.push(localPhoto);
         }
       }
 

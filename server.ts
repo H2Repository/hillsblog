@@ -38,28 +38,37 @@ function resolveServerPort(): number {
 
 const PORT = resolveServerPort();
 const MAX_PHOTO_BINARY_BYTES = 12 * 1024 * 1024; // 12MB safe upper bound for legacy & HD photos
+const MAX_NORMALIZE_IMAGE_BYTES = 20 * 1024 * 1024; // 20MB cap for raw HEIC/TIFF/camera image conversion
 const ALLOWED_VISIT_REACTIONS = new Set(['👣', '❤️', '👏', '📷', '✨']);
 const visitRateBuckets = new Map<string, number[]>();
+const normalizeRateBuckets = new Map<string, number[]>();
 
-function isVisitRateLimited(ipKey: string): boolean {
+function isRateLimited(
+  buckets: Map<string, number[]>,
+  ipKey: string,
+  windowMs: number,
+  maxRequests: number
+): boolean {
   const now = Date.now();
-  const windowMs = 5 * 60 * 1000;
-  const maxRequests = 20;
-  const recent = (visitRateBuckets.get(ipKey) || []).filter((ts) => now - ts < windowMs);
+  const recent = (buckets.get(ipKey) || []).filter((ts) => now - ts < windowMs);
   if (recent.length >= maxRequests) {
-    visitRateBuckets.set(ipKey, recent);
+    buckets.set(ipKey, recent);
     return true;
   }
   recent.push(now);
-  visitRateBuckets.set(ipKey, recent);
-  if (visitRateBuckets.size > 500) {
-    for (const [k, timestamps] of visitRateBuckets.entries()) {
+  buckets.set(ipKey, recent);
+  if (buckets.size > 500) {
+    for (const [k, timestamps] of buckets.entries()) {
       if (timestamps.every((ts) => now - ts >= windowMs)) {
-        visitRateBuckets.delete(k);
+        buckets.delete(k);
       }
     }
   }
   return false;
+}
+
+function isVisitRateLimited(ipKey: string): boolean {
+  return isRateLimited(visitRateBuckets, ipKey, 5 * 60 * 1000, 20);
 }
 
 function decodeHeaderValue(val: string | string[] | undefined): string {
@@ -75,7 +84,7 @@ function decodeHeaderValue(val: string | string[] | undefined): string {
 async function startServer() {
   const app = express();
 
-  app.use(express.json({ limit: '10mb' }));
+  app.use(express.json({ limit: '12mb' }));
 
   // Lightweight ping for connectivity diagnostics without hitting SQL pool
   app.get('/api/ping', (_req, res) => {
@@ -187,12 +196,105 @@ async function startServer() {
     }
   });
 
+  // Public helper: normalize HEIC/HEIF/TIFF/large mobile photos into optimized <=3MB JPEG data URL
+  app.post(
+    '/api/photos/normalize',
+    express.raw({ type: () => true, limit: MAX_NORMALIZE_IMAGE_BYTES }),
+    async (req, res) => {
+      try {
+        const clientIp = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown')
+          .split(',')[0]
+          .trim();
+        if (isRateLimited(normalizeRateBuckets, clientIp, 5 * 60 * 1000, 60)) {
+          res.status(429).json({ error: '요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.' });
+          return;
+        }
+
+        const buffer = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+        if (buffer.length === 0) {
+          res.status(400).json({ error: '변환할 사진 데이터가 비어 있습니다.' });
+          return;
+        }
+        if (buffer.length > MAX_NORMALIZE_IMAGE_BYTES) {
+          res.status(413).json({ error: '사진 크기가 20MB를 초과해 변환할 수 없습니다.' });
+          return;
+        }
+
+        const rawMaxDim = Number(req.query.maxDim);
+        const maxDim = Number.isFinite(rawMaxDim)
+          ? Math.max(320, Math.min(2048, Math.round(rawMaxDim)))
+          : 2048;
+        const rawMaxBytes = Number(req.query.maxBytes);
+        const maxBytes = Number.isFinite(rawMaxBytes)
+          ? Math.max(100_000, Math.min(3 * 1024 * 1024, Math.round(rawMaxBytes)))
+          : 3 * 1024 * 1024;
+
+        const { default: sharp } = await import('sharp');
+        const probe = sharp(buffer, { failOn: 'none', limitInputPixels: 100_000_000 });
+        const meta = await probe.metadata();
+        if (!meta.width || !meta.height) {
+          res.status(400).json({ error: '유효한 이미지 파일이 아닙니다.' });
+          return;
+        }
+
+        // Account for EXIF orientation swaps when estimating original dimensions
+        const swapsAxes = Boolean(meta.orientation && meta.orientation >= 5 && meta.orientation <= 8);
+        const originalWidth = swapsAxes ? meta.height : meta.width;
+        const originalHeight = swapsAxes ? meta.width : meta.height;
+
+        let currentDim = maxDim;
+        let currentQuality = 88;
+        let outInfo: { data: Buffer; info: { width: number; height: number } } | null = null;
+
+        for (let attempt = 0; attempt < 8; attempt++) {
+          outInfo = await sharp(buffer, { failOn: 'none', limitInputPixels: 100_000_000 })
+            .rotate()
+            .resize({
+              width: currentDim,
+              height: currentDim,
+              fit: 'inside',
+              withoutEnlargement: true,
+            })
+            .jpeg({ quality: currentQuality, mozjpeg: false })
+            .toBuffer({ resolveWithObject: true });
+
+          if (outInfo.data.length <= maxBytes) {
+            break;
+          }
+          currentQuality = Math.max(40, currentQuality - 10);
+          if (attempt >= 1) {
+            currentDim = Math.max(480, Math.round(currentDim * 0.8));
+          }
+        }
+
+        if (!outInfo || outInfo.data.length === 0) {
+          res.status(422).json({ error: '사진을 JPEG 형식으로 변환하지 못했습니다.' });
+          return;
+        }
+
+        const dataUrl = `data:image/jpeg;base64,${outInfo.data.toString('base64')}`;
+        res.json({
+          dataUrl,
+          width: outInfo.info.width,
+          height: outInfo.info.height,
+          originalWidth,
+          originalHeight,
+          wasScaled: outInfo.info.width !== originalWidth || outInfo.info.height !== originalHeight,
+          sizeBytes: outInfo.data.length,
+        });
+      } catch (error: any) {
+        console.error('POST /api/photos/normalize failed:', error);
+        res.status(422).json({ error: '지원되지 않는 사진 형식이거나 손상된 이미지입니다.' });
+      }
+    }
+  );
+
   // Admin-only: upload a single photo as raw binary bytes
   app.put(
     '/api/diaries/:diaryId/photos/:photoId',
     requireAuth,
     requireAdmin,
-    express.raw({ type: ['image/*', 'application/octet-stream'], limit: MAX_PHOTO_BINARY_BYTES }),
+    express.raw({ type: () => true, limit: MAX_PHOTO_BINARY_BYTES }),
     async (req: AuthRequest, res) => {
       try {
         const uid = req.user?.uid;
@@ -222,8 +324,24 @@ async function startServer() {
         const caption = decodeHeaderValue(req.headers['x-photo-caption']);
         const timestamp = decodeHeaderValue(req.headers['x-photo-timestamp']);
         const isCover = req.headers['x-photo-cover'] === 'true';
-        const mimeType = String(req.headers['content-type'] || 'image/jpeg').split(';')[0].trim();
+        const rawMimeType = String(req.headers['content-type'] || 'image/jpeg').split(';')[0].trim().toLowerCase();
+        const mimeType = rawMimeType.startsWith('image/') ? rawMimeType : 'image/jpeg';
         const contentSig = decodeHeaderValue(req.headers['x-photo-sig']);
+
+        let thumbnailUrl: string | undefined;
+        try {
+          const { default: sharp } = await import('sharp');
+          const thumbBuf = await sharp(buffer, { failOn: 'none', limitInputPixels: 100_000_000 })
+            .rotate()
+            .resize({ width: 320, height: 320, fit: 'inside', withoutEnlargement: true })
+            .jpeg({ quality: 68 })
+            .toBuffer();
+          if (thumbBuf.length > 0 && thumbBuf.length <= 45_000) {
+            thumbnailUrl = `data:image/jpeg;base64,${thumbBuf.toString('base64')}`;
+          }
+        } catch (thumbErr) {
+          console.warn('Server-side thumbnail generation skipped on upload:', thumbErr);
+        }
 
         const fullSig = await upsertDiaryPhotoBinaryForUser(
           dbUser.id,
@@ -236,6 +354,7 @@ async function startServer() {
             isCover,
             mimeType,
             contentSig,
+            thumbnailUrl,
           },
           buffer
         );
@@ -510,6 +629,233 @@ async function startServer() {
       }
     }
   );
+
+  // Road distance batch proxy (queries primary OSRM + FOSSGIS car/bike/foot with alternatives=true, picking first optimal route routes[0])
+  type ServerRoadLegResult = {
+    distanceMeters: number | null;
+    isRoad: boolean;
+    profile: 'driving' | 'car' | 'bike' | 'foot' | 'straight' | 'error';
+    routeOptionsCount: number;
+    updatedAt: number;
+  };
+  const serverRoadLegCache = new Map<string, ServerRoadLegResult>();
+
+  const isValidCoord = (p: any): p is { lat: number; lng: number } =>
+    Boolean(
+      p &&
+        typeof p.lat === 'number' &&
+        typeof p.lng === 'number' &&
+        Number.isFinite(p.lat) &&
+        Number.isFinite(p.lng) &&
+        Math.abs(p.lat) <= 90 &&
+        Math.abs(p.lng) <= 180 &&
+        !(p.lat === 0 && p.lng === 0)
+    );
+
+  const makePairCacheKey = (a: { lat: number; lng: number }, b: { lat: number; lng: number }) =>
+    `${a.lat.toFixed(5)},${a.lng.toFixed(5)}->${b.lat.toFixed(5)},${b.lng.toFixed(5)}`;
+
+  const ROAD_ROUTING_PROVIDERS: Array<{
+    profile: 'driving' | 'car' | 'bike' | 'foot';
+    baseUrl: string;
+  }> = [
+    { profile: 'driving', baseUrl: 'https://router.project-osrm.org/route/v1/driving' },
+    { profile: 'car', baseUrl: 'https://routing.openstreetmap.de/routed-car/route/v1/driving' },
+    { profile: 'bike', baseUrl: 'https://routing.openstreetmap.de/routed-bike/route/v1/driving' },
+    { profile: 'foot', baseUrl: 'https://routing.openstreetmap.de/routed-foot/route/v1/driving' },
+  ];
+
+  async function queryOsrmProvider(
+    baseUrl: string,
+    waypoints: Array<{ lat: number; lng: number }>,
+    timeoutMs = 8000
+  ): Promise<
+    | { status: 'ok'; distancesMeters: number[]; routeOptionsCount: number }
+    | { status: 'no_route' }
+    | { status: 'network_error' }
+  > {
+    const coordStr = waypoints.map((p) => `${p.lng.toFixed(5)},${p.lat.toFixed(5)}`).join(';');
+    const url = `${baseUrl}/${coordStr}?overview=false&steps=false&alternatives=true`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const response = await fetch(url, {
+        method: 'GET',
+        headers: {
+          'User-Agent': 'HillsTravelBlog/1.0 (+https://openstreetmap.org)',
+          Accept: 'application/json',
+        },
+        signal: controller.signal,
+      });
+      if (response.status === 400) return { status: 'no_route' };
+      if (!response.ok) return { status: 'network_error' };
+      const json = (await response.json()) as {
+        code?: string;
+        routes?: Array<{ legs?: Array<{ distance?: number }> }>;
+      };
+      if (json.code === 'NoRoute' || json.code === 'NoSegment') {
+        return { status: 'no_route' };
+      }
+      if (json.code !== 'Ok' || !Array.isArray(json.routes) || json.routes.length === 0) {
+        return { status: 'network_error' };
+      }
+      // Refer to the first optimal route (routes[0]) when multiple route options exist
+      const primaryRoute = json.routes[0];
+      const legs = primaryRoute?.legs;
+      if (!Array.isArray(legs) || legs.length !== waypoints.length - 1) {
+        return { status: 'no_route' };
+      }
+      return {
+        status: 'ok',
+        distancesMeters: legs.map((leg) => Number(leg?.distance) || 0),
+        routeOptionsCount: json.routes.length,
+      };
+    } catch {
+      return { status: 'network_error' };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async function resolveSingleRoadPair(
+    from: { lat: number; lng: number },
+    to: { lat: number; lng: number },
+    forceRefresh: boolean
+  ): Promise<ServerRoadLegResult> {
+    const key = makePairCacheKey(from, to);
+    const now = Date.now();
+    if (!forceRefresh) {
+      const cached = serverRoadLegCache.get(key);
+      if (cached) {
+        const ttl = cached.isRoad ? 24 * 60 * 60 * 1000 : 5 * 60 * 1000;
+        if (now - cached.updatedAt < ttl) {
+          return cached;
+        }
+      }
+    }
+
+    let hadNetworkError = false;
+    for (const provider of ROAD_ROUTING_PROVIDERS) {
+      const res = await queryOsrmProvider(provider.baseUrl, [from, to], 7500);
+      if (res.status === 'ok') {
+        const meters = res.distancesMeters[0] || 0;
+        if (meters > 0) {
+          const entry: ServerRoadLegResult = {
+            distanceMeters: meters,
+            isRoad: true,
+            profile: provider.profile,
+            routeOptionsCount: res.routeOptionsCount,
+            updatedAt: Date.now(),
+          };
+          if (serverRoadLegCache.size > 2000) {
+            const oldestKey = serverRoadLegCache.keys().next().value;
+            if (oldestKey) serverRoadLegCache.delete(oldestKey);
+          }
+          serverRoadLegCache.set(key, entry);
+          return entry;
+        }
+      } else if (res.status === 'network_error') {
+        hadNetworkError = true;
+      }
+    }
+
+    const fallbackEntry: ServerRoadLegResult = {
+      distanceMeters: null,
+      isRoad: false,
+      profile: hadNetworkError ? 'error' : 'straight',
+      routeOptionsCount: 0,
+      updatedAt: Date.now(),
+    };
+    if (!hadNetworkError) {
+      serverRoadLegCache.set(key, fallbackEntry);
+    }
+    return fallbackEntry;
+  }
+
+  app.post('/api/road-distance/batch', async (req, res) => {
+    try {
+      const rawWaypoints = Array.isArray(req.body?.waypoints) ? req.body.waypoints : [];
+      const forceRefresh = Boolean(req.body?.forceRefresh);
+      if (rawWaypoints.length < 2 || rawWaypoints.length > 16) {
+        res.status(400).json({ error: 'waypoints must contain 2..16 valid coordinates' });
+        return;
+      }
+
+      const waypoints = rawWaypoints.filter(isValidCoord);
+      if (waypoints.length !== rawWaypoints.length) {
+        res.status(400).json({ error: 'invalid coordinates in waypoints' });
+        return;
+      }
+
+      const legCount = waypoints.length - 1;
+      const results: Array<ServerRoadLegResult | null> = new Array(legCount).fill(null);
+      const now = Date.now();
+      let allCached = true;
+
+      if (!forceRefresh) {
+        for (let i = 0; i < legCount; i++) {
+          const key = makePairCacheKey(waypoints[i], waypoints[i + 1]);
+          const cached = serverRoadLegCache.get(key);
+          if (cached) {
+            const ttl = cached.isRoad ? 24 * 60 * 60 * 1000 : 5 * 60 * 1000;
+            if (now - cached.updatedAt < ttl) {
+              results[i] = cached;
+              continue;
+            }
+          }
+          allCached = false;
+        }
+      } else {
+        allCached = false;
+      }
+
+      if (!allCached && waypoints.length > 2) {
+        for (const provider of ROAD_ROUTING_PROVIDERS.slice(0, 2)) {
+          const batchRes = await queryOsrmProvider(provider.baseUrl, waypoints, 8500);
+          if (batchRes.status === 'ok' && batchRes.distancesMeters.every((m) => m > 0)) {
+            for (let i = 0; i < legCount; i++) {
+              const entry: ServerRoadLegResult = {
+                distanceMeters: batchRes.distancesMeters[i],
+                isRoad: true,
+                profile: provider.profile,
+                routeOptionsCount: batchRes.routeOptionsCount,
+                updatedAt: Date.now(),
+              };
+              const key = makePairCacheKey(waypoints[i], waypoints[i + 1]);
+              serverRoadLegCache.set(key, entry);
+              results[i] = entry;
+            }
+            res.json({ ok: true, results });
+            return;
+          }
+          if (batchRes.status === 'no_route') break;
+        }
+      }
+
+      for (let i = 0; i < legCount; i++) {
+        if (!results[i]) {
+          results[i] = await resolveSingleRoadPair(waypoints[i], waypoints[i + 1], forceRefresh);
+        }
+      }
+
+      res.json({ ok: true, results });
+    } catch (error: any) {
+      console.error('POST /api/road-distance/batch failed:', error);
+      res.status(500).json({ error: error?.message || '도로 거리 계산 실패' });
+    }
+  });
+
+  // Always return structured JSON on /api body-parser or route errors (e.g. 413 PayloadTooLargeError)
+  app.use('/api', (err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+    const status = Number(err?.status || err?.statusCode) || 500;
+    const isTooLarge = status === 413 || err?.type === 'entity.too.large';
+    const message = isTooLarge
+      ? '업로드 요청 용량이 서버 제한을 초과했습니다.'
+      : status === 400
+        ? '요청 형식이 올바르지 않습니다.'
+        : '서버 처리 중 오류가 발생했습니다.';
+    res.status(isTooLarge ? 413 : status >= 400 && status < 600 ? status : 500).json({ error: message });
+  });
 
   const distDir = path.resolve(__dirname, 'dist');
   const hasBuiltDist = fs.existsSync(path.join(distDir, 'index.html'));

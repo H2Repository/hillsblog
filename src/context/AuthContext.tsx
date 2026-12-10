@@ -11,6 +11,13 @@ import {
 import { auth, googleAuthProvider } from '../lib/firebase';
 import firebaseConfig from '../../firebase-applet-config.json';
 
+import {
+  clampAutoDiaryInterval,
+  computeNextAutoDiaryAt,
+  normalizeScheduledTime,
+} from '../services/autoDiaryScheduler';
+import { getLocalMeta, setLocalMeta } from '../utils/localDb';
+
 const LEGACY_ACTIVITY_STORAGE_KEY = 'hills_blog_last_activity';
 const VERIFIED_ADMIN_UID_KEY = 'hills_blog_verified_admin_uid';
 const PENDING_REDIRECT_KEY = 'hills_blog_pending_redirect';
@@ -18,13 +25,17 @@ const LOCAL_EDIT_UNLOCKED_KEY = 'hills_blog_local_edit_unlocked_v3';
 const AUTO_DIARY_SETTINGS_KEY = 'hills_blog_auto_diary_settings_v3';
 const LEGACY_AUTO_DIARY_SETTINGS_KEY = 'hills_blog_auto_diary_settings_v2';
 const DEFAULT_AUTO_DIARY_INTERVAL_MINUTES = 60;
+const DEFAULT_AUTO_DIARY_SCHEDULED_TIME = '18:00';
 const LOCAL_EDIT_PASSCODE_SHA256 = '59a9722d8cf18d41942c717fef4eb5cd9e53fe188e5c860e4414c585aab93809';
 
 export type LoginModalTab = 'local' | 'admin';
+export type AutoDiaryScheduleMode = 'interval' | 'time';
 
 export interface AutoDiarySettings {
   enabled: boolean;
+  scheduleMode: AutoDiaryScheduleMode;
   intervalMinutes: number;
+  scheduledTime: string;
   lastAutoDiaryAt: number | null;
   nextAutoDiaryAt: number | null;
 }
@@ -65,7 +76,7 @@ interface AuthContextType {
   loginWithGoogleRedirect: () => Promise<LoginResult>;
   unlockLocalEditWithPassword: (
     password: string,
-    autoDiaryOptions?: { enabled: boolean; intervalMinutes: number; keepModalOpen?: boolean }
+    autoDiaryOptions?: { enabled?: boolean; intervalMinutes?: number; keepModalOpen?: boolean }
   ) => LoginResult;
   lockLocalEdit: () => Promise<void>;
   getIdToken: (forceRefresh?: boolean) => Promise<string | null>;
@@ -221,43 +232,54 @@ function setPersistedLocalEditUnlocked(unlocked: boolean): void {
   } catch {}
 }
 
-function clampIntervalMinutes(val: number): number {
-  const num = Number(val);
-  if (!Number.isFinite(num) || num <= 0) return DEFAULT_AUTO_DIARY_INTERVAL_MINUTES;
-  return Math.max(1, Math.min(240, Math.round(num)));
+function normalizeAutoDiarySettings(parsed: any): AutoDiarySettings {
+  const scheduleMode: AutoDiaryScheduleMode =
+    parsed?.scheduleMode === 'time' ? 'time' : 'interval';
+  const intervalMinutes = clampAutoDiaryInterval(
+    parsed?.intervalMinutes ?? DEFAULT_AUTO_DIARY_INTERVAL_MINUTES
+  );
+  const scheduledTime = normalizeScheduledTime(
+    parsed?.scheduledTime ?? DEFAULT_AUTO_DIARY_SCHEDULED_TIME
+  );
+  const enabled = Boolean(parsed?.enabled);
+  const lastAutoDiaryAt = Number(parsed?.lastAutoDiaryAt) || null;
+  const storedNext = Number(parsed?.nextAutoDiaryAt) || null;
+  return {
+    enabled,
+    scheduleMode,
+    intervalMinutes,
+    scheduledTime,
+    lastAutoDiaryAt,
+    nextAutoDiaryAt: enabled
+      ? storedNext ||
+        computeNextAutoDiaryAt({ scheduleMode, intervalMinutes, scheduledTime })
+      : null,
+  };
 }
 
 function getInitialAutoDiarySettings(): AutoDiarySettings {
   try {
     const raw = localStorage.getItem(AUTO_DIARY_SETTINGS_KEY);
     if (raw) {
-      const parsed = JSON.parse(raw);
-      const intervalMinutes = clampIntervalMinutes(
-        parsed?.intervalMinutes ?? DEFAULT_AUTO_DIARY_INTERVAL_MINUTES
-      );
-      const enabled = Boolean(parsed?.enabled);
-      const lastAutoDiaryAt = Number(parsed?.lastAutoDiaryAt) || null;
-      const storedNext = Number(parsed?.nextAutoDiaryAt) || null;
-      return {
-        enabled,
-        intervalMinutes,
-        lastAutoDiaryAt,
-        nextAutoDiaryAt: enabled ? (storedNext || Date.now() + intervalMinutes * 60_000) : null,
-      };
+      return normalizeAutoDiarySettings(JSON.parse(raw));
     }
 
     const legacyRaw = localStorage.getItem(LEGACY_AUTO_DIARY_SETTINGS_KEY);
     const legacyLastAt = legacyRaw ? Number(JSON.parse(legacyRaw)?.lastAutoDiaryAt) || null : null;
     return {
       enabled: false,
+      scheduleMode: 'interval',
       intervalMinutes: DEFAULT_AUTO_DIARY_INTERVAL_MINUTES,
+      scheduledTime: DEFAULT_AUTO_DIARY_SCHEDULED_TIME,
       lastAutoDiaryAt: legacyLastAt,
       nextAutoDiaryAt: null,
     };
   } catch {}
   return {
     enabled: false,
+    scheduleMode: 'interval',
     intervalMinutes: DEFAULT_AUTO_DIARY_INTERVAL_MINUTES,
+    scheduledTime: DEFAULT_AUTO_DIARY_SCHEDULED_TIME,
     lastAutoDiaryAt: null,
     nextAutoDiaryAt: null,
   };
@@ -267,6 +289,7 @@ function persistAutoDiarySettings(settings: AutoDiarySettings): void {
   try {
     localStorage.setItem(AUTO_DIARY_SETTINGS_KEY, JSON.stringify(settings));
   } catch {}
+  setLocalMeta(AUTO_DIARY_SETTINGS_KEY, settings).catch(() => {});
 }
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -285,6 +308,34 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   // Store Firebase User object in memory only; Firebase SDK persists session in IndexedDB across reloads/offline
   const firebaseUserRef = useRef<FirebaseUser | null>(null);
+  const hasUserUpdatedAutoDiaryRef = useRef(false);
+
+  useEffect(() => {
+    let active = true;
+    const hasLocalStorageSettings = (() => {
+      try {
+        return Boolean(localStorage.getItem(AUTO_DIARY_SETTINGS_KEY));
+      } catch {
+        return false;
+      }
+    })();
+
+    if (!hasLocalStorageSettings) {
+      getLocalMeta<AutoDiarySettings>(AUTO_DIARY_SETTINGS_KEY)
+        .then((idbSettings) => {
+          if (!active || !idbSettings || hasUserUpdatedAutoDiaryRef.current) return;
+          const restored = normalizeAutoDiarySettings(idbSettings);
+          try {
+            localStorage.setItem(AUTO_DIARY_SETTINGS_KEY, JSON.stringify(restored));
+          } catch {}
+          setAutoDiarySettings(restored);
+        })
+        .catch(() => {});
+    }
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const clearAutoLogoutNotice = useCallback(() => {
     setAutoLogoutNotice(null);
@@ -428,12 +479,35 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
   }, []);
 
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === AUTO_DIARY_SETTINGS_KEY) {
+        setAutoDiarySettings(getInitialAutoDiarySettings());
+      } else if (e.key === LOCAL_EDIT_UNLOCKED_KEY) {
+        setIsLocalEditUnlocked(getInitialLocalEditUnlocked());
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
+
   const updateAutoDiarySettings = useCallback((patch: Partial<AutoDiarySettings>) => {
+    hasUserUpdatedAutoDiaryRef.current = true;
     setAutoDiarySettings((prev) => {
+      const nextMode: AutoDiaryScheduleMode =
+        patch.scheduleMode !== undefined
+          ? patch.scheduleMode === 'time'
+            ? 'time'
+            : 'interval'
+          : prev.scheduleMode;
       const nextInterval =
         patch.intervalMinutes !== undefined
-          ? clampIntervalMinutes(patch.intervalMinutes)
+          ? clampAutoDiaryInterval(patch.intervalMinutes)
           : prev.intervalMinutes;
+      const nextScheduledTime =
+        patch.scheduledTime !== undefined
+          ? normalizeScheduledTime(patch.scheduledTime)
+          : prev.scheduledTime;
       const nextEnabled = patch.enabled !== undefined ? Boolean(patch.enabled) : prev.enabled;
       const nextLastAt =
         patch.lastAutoDiaryAt !== undefined ? patch.lastAutoDiaryAt : prev.lastAutoDiaryAt;
@@ -445,15 +519,23 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         nextScheduledAt = patch.nextAutoDiaryAt;
       } else if (
         (!prev.enabled && nextEnabled) ||
-        (patch.intervalMinutes !== undefined && nextInterval !== prev.intervalMinutes) ||
+        nextMode !== prev.scheduleMode ||
+        (nextMode === 'interval' && nextInterval !== prev.intervalMinutes) ||
+        (nextMode === 'time' && nextScheduledTime !== prev.scheduledTime) ||
         !prev.nextAutoDiaryAt
       ) {
-        nextScheduledAt = Date.now() + nextInterval * 60_000;
+        nextScheduledAt = computeNextAutoDiaryAt({
+          scheduleMode: nextMode,
+          intervalMinutes: nextInterval,
+          scheduledTime: nextScheduledTime,
+        });
       }
 
       const updated: AutoDiarySettings = {
         enabled: nextEnabled,
+        scheduleMode: nextMode,
         intervalMinutes: nextInterval,
+        scheduledTime: nextScheduledTime,
         lastAutoDiaryAt: nextLastAt,
         nextAutoDiaryAt: nextScheduledAt,
       };
@@ -471,7 +553,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const unlockLocalEditWithPassword = useCallback(
     (
       password: string,
-      autoDiaryOptions?: { enabled: boolean; intervalMinutes: number; keepModalOpen?: boolean }
+      autoDiaryOptions?: { enabled?: boolean; intervalMinutes?: number; keepModalOpen?: boolean }
     ): LoginResult => {
       const trimmed = password.trim();
       if (!trimmed) {
@@ -482,13 +564,28 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
       setPersistedLocalEditUnlocked(true);
       setIsLocalEditUnlocked(true);
-      if (autoDiaryOptions) {
-        const intervalMinutes = clampIntervalMinutes(autoDiaryOptions.intervalMinutes);
-        const enabled = Boolean(autoDiaryOptions.enabled);
+      if (
+        autoDiaryOptions &&
+        (autoDiaryOptions.enabled !== undefined || autoDiaryOptions.intervalMinutes !== undefined)
+      ) {
+        const intervalMinutes =
+          autoDiaryOptions.intervalMinutes !== undefined
+            ? clampAutoDiaryInterval(autoDiaryOptions.intervalMinutes)
+            : autoDiarySettings.intervalMinutes;
+        const enabled =
+          autoDiaryOptions.enabled !== undefined
+            ? Boolean(autoDiaryOptions.enabled)
+            : autoDiarySettings.enabled;
         updateAutoDiarySettings({
           enabled,
           intervalMinutes,
-          nextAutoDiaryAt: enabled ? Date.now() + intervalMinutes * 60_000 : null,
+          nextAutoDiaryAt: enabled
+            ? computeNextAutoDiaryAt({
+                scheduleMode: autoDiarySettings.scheduleMode,
+                intervalMinutes,
+                scheduledTime: autoDiarySettings.scheduledTime,
+              })
+            : null,
         });
       }
       if (!autoDiaryOptions?.keepModalOpen) {
@@ -496,7 +593,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
       return { success: true };
     },
-    [closeLoginModal, updateAutoDiarySettings]
+    [
+      autoDiarySettings.enabled,
+      autoDiarySettings.intervalMinutes,
+      autoDiarySettings.scheduleMode,
+      autoDiarySettings.scheduledTime,
+      closeLoginModal,
+      updateAutoDiarySettings,
+    ]
   );
 
   const lockLocalEdit = useCallback(async () => {
@@ -504,7 +608,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setIsLocalEditUnlocked(false);
     updateAutoDiarySettings({
       enabled: false,
-      intervalMinutes: DEFAULT_AUTO_DIARY_INTERVAL_MINUTES,
       nextAutoDiaryAt: null,
     });
     if (firebaseUserRef.current || auth.currentUser) {
@@ -651,7 +754,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const user = firebaseUserRef.current || auth.currentUser;
     if (!user) return null;
     try {
-      return await user.getIdToken(forceRefresh);
+      let timerId: number | undefined;
+      const tokenPromise = user.getIdToken(forceRefresh);
+      const timeoutPromise = new Promise<null>((resolve) => {
+        timerId = window.setTimeout(() => resolve(null), 12_000);
+      });
+      try {
+        return await Promise.race([tokenPromise, timeoutPromise]);
+      } finally {
+        if (timerId !== undefined) window.clearTimeout(timerId);
+      }
     } catch (err) {
       console.warn('Failed to get Firebase ID token:', err);
       return null;

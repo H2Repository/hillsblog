@@ -55,7 +55,11 @@ export function sanitizeDiaryEntry(diary: DiaryEntry): { entry: DiaryEntry; stri
 export function diaryNeedsPhotoHydration(diary: DiaryEntry): boolean {
   if (!diary) return false;
   const rawPhotos = Array.isArray(diary.photos) ? diary.photos : [];
-  if (rawPhotos.some((p) => !isValidPhotoUrl(p?.url) || Boolean(p?.isThumbnailOnly))) {
+  if (
+    rawPhotos.some(
+      (p) => !isValidPhotoUrl(p?.url) || Boolean(p?.isThumbnailOnly) || String(p?.url || '').startsWith('/api/')
+    )
+  ) {
     return true;
   }
   const expectedCount = typeof diary.totalPhotosCount === 'number' ? diary.totalPhotosCount : 0;
@@ -186,7 +190,7 @@ export function pickBetterDiary(a: DiaryEntry, b: DiaryEntry): { winner: DiaryEn
   const winner: DiaryEntry = {
     ...winnerBase,
     createdAt: Math.min(a.createdAt || Date.now(), b.createdAt || Date.now()),
-    updatedAt: Math.max(a.updatedAt || 0, b.updatedAt || 0, Date.now()),
+    updatedAt: Math.max(a.updatedAt || 0, b.updatedAt || 0),
     photos: winnerPhotos,
     totalPhotosCount: expectedCount,
     hasSubcollectionPhotos: Boolean(

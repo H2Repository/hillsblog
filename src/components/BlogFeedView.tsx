@@ -47,7 +47,7 @@ const FeedCoverImage: React.FC<{
 }> = ({ src, alt, onError }) => {
   const displayUrl = useDisplayImageUrl(src, 520, 0.74);
   if (!displayUrl) {
-    return <div className="w-full h-full bg-stone-200 animate-pulse" />;
+    return <div className="w-full h-full bg-stone-200 dark:bg-stone-800 animate-pulse" />;
   }
   return (
     <img
@@ -226,30 +226,30 @@ export const BlogFeedView: React.FC<BlogFeedViewProps> = ({
   return (
     <div className="space-y-3">
       {/* Blog Feed Search & Filter Bar */}
-      <div className="bg-white rounded-xl px-3 py-1.5 border border-stone-200/90 shadow-sm space-y-1.5">
+      <div className="bg-white dark:bg-stone-900 rounded-xl px-3 py-1.5 border border-stone-200/90 dark:border-stone-800 shadow-sm space-y-1.5 transition-colors">
         <div className="flex flex-col sm:flex-row items-center gap-2">
           {/* Search Input */}
           <div className="relative flex-1 w-full">
-            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-stone-400" />
+            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-stone-400 dark:text-stone-500" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder={t('searchPlaceholder')}
-              className="w-full pl-10 pr-4 py-2 text-base sm:text-xs rounded-lg border border-stone-300 bg-stone-50/50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-amber-500/40 transition"
+              className="w-full pl-10 pr-4 py-2 text-base sm:text-xs rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50/50 dark:bg-stone-800 text-stone-900 dark:text-stone-100 dark:placeholder:text-stone-500 focus:bg-white dark:focus:bg-stone-800 focus:outline-none focus:ring-2 focus:ring-amber-500/40 transition"
             />
           </div>
 
           <div className="flex items-center gap-2.5 w-full sm:w-auto justify-between sm:justify-end">
             {/* Sort Order Selector (Newest First / Oldest First) with Icons */}
-            <div className="inline-flex items-center gap-0.5 bg-stone-100 p-0.5 rounded-lg border border-stone-200 text-xs">
+            <div className="inline-flex items-center gap-0.5 bg-stone-100 dark:bg-stone-800 p-0.5 rounded-lg border border-stone-200 dark:border-stone-700 text-xs">
               <button
                 type="button"
                 onClick={() => setSortOrder('newest')}
                 className={`p-1.5 rounded transition cursor-pointer flex items-center justify-center ${
                   sortOrder === 'newest'
-                    ? 'bg-white text-stone-900 shadow-2xs font-bold'
-                    : 'text-stone-500 hover:text-stone-800'
+                    ? 'bg-white dark:bg-stone-700 text-stone-900 dark:text-white shadow-2xs font-bold'
+                    : 'text-stone-500 dark:text-stone-400 hover:text-stone-800 dark:hover:text-stone-200'
                 }`}
                 title={t('sortLatestTitle')}
                 aria-label={t('sortLatestTitle')}
@@ -261,8 +261,8 @@ export const BlogFeedView: React.FC<BlogFeedViewProps> = ({
                 onClick={() => setSortOrder('oldest')}
                 className={`p-1.5 rounded transition cursor-pointer flex items-center justify-center ${
                   sortOrder === 'oldest'
-                    ? 'bg-white text-stone-900 shadow-2xs font-bold'
-                    : 'text-stone-500 hover:text-stone-800'
+                    ? 'bg-white dark:bg-stone-700 text-stone-900 dark:text-white shadow-2xs font-bold'
+                    : 'text-stone-500 dark:text-stone-400 hover:text-stone-800 dark:hover:text-stone-200'
                 }`}
                 title={t('sortOldestTitle')}
                 aria-label={t('sortOldestTitle')}
@@ -271,7 +271,7 @@ export const BlogFeedView: React.FC<BlogFeedViewProps> = ({
               </button>
             </div>
 
-            <span className="text-xs text-stone-500 whitespace-nowrap">
+            <span className="text-xs text-stone-500 dark:text-stone-400 whitespace-nowrap">
               {t('totalDiaries', { count: filteredDiaries.length })}
             </span>
           </div>
@@ -279,7 +279,7 @@ export const BlogFeedView: React.FC<BlogFeedViewProps> = ({
 
         {/* Region Chips */}
         <div className="flex items-center gap-1.5 overflow-x-auto pb-1 text-xs">
-          <span className="text-stone-400 font-medium shrink-0 mr-1">
+          <span className="text-stone-400 dark:text-stone-500 font-medium shrink-0 mr-1">
             {t('filterRegionLabel')}
           </span>
           {availableRegions.map((region) => (
@@ -287,10 +287,10 @@ export const BlogFeedView: React.FC<BlogFeedViewProps> = ({
               key={region}
               type="button"
               onClick={() => setSelectedRegion(region)}
-              className={`px-2.5 py-0.5 rounded-full text-[11px] whitespace-nowrap transition font-medium ${
+              className={`px-2.5 py-0.5 rounded-full text-[11px] whitespace-nowrap transition font-medium cursor-pointer ${
                 selectedRegion === region
-                  ? 'bg-stone-900 text-white shadow-sm'
-                  : 'bg-stone-100 text-stone-600 hover:bg-stone-200'
+                  ? 'bg-stone-900 dark:bg-amber-600 text-white shadow-sm'
+                  : 'bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300 hover:bg-stone-200 dark:hover:bg-stone-700'
               }`}
             >
               {region === 'ALL' ? allLabel : region}
@@ -300,8 +300,8 @@ export const BlogFeedView: React.FC<BlogFeedViewProps> = ({
 
         {/* Mood Tag Chips */}
         {availableTags.length > 1 && (
-          <div className="flex items-center gap-1.5 overflow-x-auto pt-1 border-t border-stone-100 text-xs">
-            <span className="text-stone-400 font-medium shrink-0 mr-1">
+          <div className="flex items-center gap-1.5 overflow-x-auto pt-1 border-t border-stone-100 dark:border-stone-800 text-xs">
+            <span className="text-stone-400 dark:text-stone-500 font-medium shrink-0 mr-1">
               {t('filterTagLabel')}
             </span>
             {availableTags.slice(0, 8).map((tag) => (
@@ -309,10 +309,10 @@ export const BlogFeedView: React.FC<BlogFeedViewProps> = ({
                 key={tag}
                 type="button"
                 onClick={() => setSelectedTag(tag)}
-                className={`px-2.5 py-0.5 rounded-full text-[11px] whitespace-nowrap transition ${
+                className={`px-2.5 py-0.5 rounded-full text-[11px] whitespace-nowrap transition cursor-pointer ${
                   selectedTag === tag
-                    ? 'bg-amber-100 text-amber-900 font-semibold border border-amber-300'
-                    : 'bg-stone-50 text-stone-500 hover:bg-stone-100'
+                    ? 'bg-amber-100 dark:bg-amber-900/50 text-amber-900 dark:text-amber-200 font-semibold border border-amber-300 dark:border-amber-600/60'
+                    : 'bg-stone-50 dark:bg-stone-800/70 text-stone-500 dark:text-stone-400 hover:bg-stone-100 dark:hover:bg-stone-800'
                 }`}
               >
                 {tag === 'ALL' ? allLabel : tag}
@@ -339,12 +339,12 @@ export const BlogFeedView: React.FC<BlogFeedViewProps> = ({
             return (
               <article
                 key={diary.id}
-                className="group bg-white rounded-2xl border border-stone-200 overflow-hidden shadow-sm hover:shadow-md transition-all duration-300 flex flex-col"
+                className="group bg-white dark:bg-stone-900 rounded-2xl border border-stone-200 dark:border-stone-800 overflow-hidden shadow-sm hover:shadow-md dark:shadow-none dark:hover:border-stone-700 transition-all duration-300 flex flex-col"
               >
                 {/* Cover Image Container */}
                 {coverPhoto && (
                   <div
-                    className="relative h-60 w-full overflow-hidden bg-stone-100 cursor-pointer"
+                    className="relative h-60 w-full overflow-hidden bg-stone-100 dark:bg-stone-800 cursor-pointer"
                     onClick={() => onSelectDiary(diary)}
                   >
                     <FeedCoverImage
@@ -407,10 +407,10 @@ export const BlogFeedView: React.FC<BlogFeedViewProps> = ({
                 <div className="p-5 flex-1 flex flex-col justify-between space-y-4">
                   <div>
                     {/* Top Row: Meta info */}
-                    <div className="flex items-center justify-between text-xs text-stone-500 mb-2">
+                    <div className="flex items-center justify-between text-xs text-stone-500 dark:text-stone-400 mb-2">
                       <div className="flex items-center gap-2">
                         <span className="flex items-center gap-1">
-                          <WeatherIcon className="w-3.5 h-3.5 text-amber-600" />
+                          <WeatherIcon className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
                           <span>{weatherIcons[diary.weather]?.label}</span>
                         </span>
                         <span>•</span>
@@ -421,14 +421,14 @@ export const BlogFeedView: React.FC<BlogFeedViewProps> = ({
                           <>
                             <span>•</span>
                             <span 
-                              className="flex items-center gap-1 text-stone-600 font-medium bg-stone-100 px-2 py-0.5 rounded-full"
+                              className="flex items-center gap-1 text-stone-600 dark:text-stone-300 font-medium bg-stone-100 dark:bg-stone-800 px-2 py-0.5 rounded-full"
                               title={
                                 distanceDiffs[diary.id]!.isRoad
                                   ? `이전 일기 위치로부터 실제 도로 거리 ${distanceDiffs[diary.id]!.km}km`
                                   : `이전 일기 위치로부터 직선 거리 ${distanceDiffs[diary.id]!.km}km`
                               }
                             >
-                              <Compass className="w-3.5 h-3.5 text-sky-600" />
+                              <Compass className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
                               <span>{distanceDiffs[diary.id]!.km}km</span>
                             </span>
                           </>
@@ -443,7 +443,7 @@ export const BlogFeedView: React.FC<BlogFeedViewProps> = ({
                               className={`w-3 h-3 ${
                                 s <= diary.rating
                                   ? 'text-amber-500 fill-amber-500'
-                                  : 'text-stone-300'
+                                  : 'text-stone-300 dark:text-stone-600'
                               }`}
                             />
                           ))}
@@ -457,7 +457,7 @@ export const BlogFeedView: React.FC<BlogFeedViewProps> = ({
                         const original = diaries.find(item => item.id === diary.id) || diary;
                         onSelectDiary(original);
                       }}
-                      className="text-lg font-bold text-stone-900 group-hover:text-amber-700 transition cursor-pointer leading-snug line-clamp-2 mb-2"
+                      className="text-lg font-bold text-stone-900 dark:text-stone-100 group-hover:text-amber-700 dark:group-hover:text-amber-400 transition cursor-pointer leading-snug line-clamp-2 mb-2"
                     >
                       {diary.title || t('cardNoTitle')}
                     </h2>
@@ -468,7 +468,7 @@ export const BlogFeedView: React.FC<BlogFeedViewProps> = ({
                         const original = diaries.find(item => item.id === diary.id) || diary;
                         onSelectDiary(original);
                       }}
-                      className="text-xs text-stone-600 line-clamp-3 leading-relaxed font-serif cursor-pointer whitespace-pre-line"
+                      className="text-xs text-stone-600 dark:text-stone-300 line-clamp-3 leading-relaxed font-serif cursor-pointer whitespace-pre-line"
                     >
                       {diary.content || t('cardNoContent')}
                     </p>
@@ -480,7 +480,7 @@ export const BlogFeedView: React.FC<BlogFeedViewProps> = ({
                       {diary.moodTags.slice(0, 4).map((tag) => (
                         <span
                           key={tag}
-                          className="text-[10px] px-2 py-0.5 rounded-full bg-stone-100 text-stone-600"
+                          className="text-[10px] px-2 py-0.5 rounded-full bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300"
                         >
                           {tag}
                         </span>
@@ -489,14 +489,14 @@ export const BlogFeedView: React.FC<BlogFeedViewProps> = ({
                   )}
 
                   {/* Card Actions Footer */}
-                  <div className="pt-3 border-t border-stone-100 flex items-center justify-between gap-2 flex-wrap">
+                  <div className="pt-3 border-t border-stone-100 dark:border-stone-800 flex items-center justify-between gap-2 flex-wrap">
                     <div className="flex items-center gap-1 flex-wrap">
                       <button
                         type="button"
                         onClick={() => {
                           onViewOnMap(originalDiary);
                         }}
-                        className="text-xs font-semibold text-amber-700 hover:text-amber-800 px-2 py-1 rounded hover:bg-amber-50 transition flex items-center gap-1 cursor-pointer"
+                        className="text-xs font-semibold text-amber-700 dark:text-amber-400 hover:text-amber-800 dark:hover:text-amber-300 px-2 py-1 rounded hover:bg-amber-50 dark:hover:bg-amber-950/50 transition flex items-center gap-1 cursor-pointer"
                         title={t('cardViewOnMap')}
                       >
                         <MapPin className="w-3.5 h-3.5" />
@@ -511,7 +511,7 @@ export const BlogFeedView: React.FC<BlogFeedViewProps> = ({
                             onClick={() => {
                               onEditDiary(originalDiary);
                             }}
-                            className="p-1.5 rounded transition cursor-pointer text-stone-400 hover:text-stone-700 hover:bg-stone-100"
+                            className="p-1.5 rounded transition cursor-pointer text-stone-400 hover:text-stone-700 dark:hover:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800"
                             title={t('cardEdit')}
                           >
                             <Edit3 className="w-3.5 h-3.5" />
@@ -523,7 +523,7 @@ export const BlogFeedView: React.FC<BlogFeedViewProps> = ({
                               e.stopPropagation();
                               onDeleteDiary(originalDiary);
                             }}
-                            className="p-1.5 rounded transition cursor-pointer text-stone-400 hover:text-rose-600 hover:bg-rose-50"
+                            className="p-1.5 rounded transition cursor-pointer text-stone-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50"
                             title={t('cardDelete')}
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -541,10 +541,10 @@ export const BlogFeedView: React.FC<BlogFeedViewProps> = ({
                         disabled={isUploading}
                         className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border text-[11px] font-bold transition cursor-pointer disabled:opacity-60 ${
                           serverStatus === 'not_on_server'
-                            ? 'bg-rose-50 text-rose-600 border-rose-300 hover:bg-rose-100'
+                            ? 'bg-rose-50 dark:bg-rose-950/50 text-rose-600 dark:text-rose-300 border-rose-300 dark:border-rose-700/60 hover:bg-rose-100 dark:hover:bg-rose-900/60'
                             : serverStatus === 'needs_update'
-                              ? 'bg-amber-50 text-amber-700 border-amber-300 hover:bg-amber-100'
-                              : 'bg-emerald-50 text-emerald-700 border-emerald-300 hover:bg-emerald-100'
+                              ? 'bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border-amber-300 dark:border-amber-700/60 hover:bg-amber-100 dark:hover:bg-amber-900/60'
+                              : 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border-emerald-300 dark:border-emerald-700/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/60'
                         }`}
                         title={
                           serverStatus === 'not_on_server'
@@ -558,11 +558,11 @@ export const BlogFeedView: React.FC<BlogFeedViewProps> = ({
                         {isUploading ? (
                           <Loader2 className="w-3.5 h-3.5 animate-spin" />
                         ) : serverStatus === 'not_on_server' ? (
-                          <CloudOff className="w-3.5 h-3.5 text-rose-600" />
+                          <CloudOff className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400" />
                         ) : serverStatus === 'needs_update' ? (
-                          <RefreshCw className="w-3.5 h-3.5 text-amber-600" />
+                          <RefreshCw className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
                         ) : (
-                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
                         )}
                         <span>
                           {isUploading
@@ -591,11 +591,11 @@ export const BlogFeedView: React.FC<BlogFeedViewProps> = ({
                                 onSelectDiary(originalDiary);
                               }
                             }}
-                            className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-stone-200 bg-stone-50 hover:bg-amber-50 hover:border-amber-300 text-[11px] font-semibold text-stone-600 hover:text-amber-800 transition cursor-pointer"
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-800 hover:bg-amber-50 dark:hover:bg-amber-950/50 hover:border-amber-300 dark:hover:border-amber-600/60 text-[11px] font-semibold text-stone-600 dark:text-stone-300 hover:text-amber-800 dark:hover:text-amber-300 transition cursor-pointer"
                             title={t('visitCardTooltip', { count: visitCount })}
                             aria-label={t('visitCardTooltip', { count: visitCount })}
                           >
-                            <Footprints className="w-3.5 h-3.5 text-amber-600" />
+                            <Footprints className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
                             <span>{visitCount}</span>
                           </button>
                         );
@@ -608,7 +608,7 @@ export const BlogFeedView: React.FC<BlogFeedViewProps> = ({
                         const original = diaries.find(item => item.id === diary.id) || diary;
                         onSelectDiary(original);
                       }}
-                      className="text-xs font-bold text-stone-900 group-hover:text-amber-600 flex items-center gap-1 transition"
+                      className="text-xs font-bold text-stone-900 dark:text-stone-100 group-hover:text-amber-600 dark:group-hover:text-amber-400 flex items-center gap-1 transition cursor-pointer"
                     >
                       <span>
                         {t('readFullStory')}
@@ -629,46 +629,46 @@ export const BlogFeedView: React.FC<BlogFeedViewProps> = ({
               id="btn-load-more-diaries"
               type="button"
               onClick={() => setVisibleCount((prev) => prev + PAGE_SIZE)}
-              className="group inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-white hover:bg-amber-50/80 text-stone-800 hover:text-amber-800 font-semibold text-xs sm:text-sm border border-stone-200 hover:border-amber-300 shadow-xs hover:shadow transition-all duration-200 cursor-pointer active:scale-95"
+              className="group inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-white dark:bg-stone-900 hover:bg-amber-50/80 dark:hover:bg-stone-800 text-stone-800 dark:text-stone-100 hover:text-amber-800 dark:hover:text-amber-300 font-semibold text-xs sm:text-sm border border-stone-200 dark:border-stone-700 hover:border-amber-300 dark:hover:border-amber-600/60 shadow-xs hover:shadow transition-all duration-200 cursor-pointer active:scale-95"
             >
               <span>{t('loadMoreDiaries')}</span>
-              <ChevronDown className="w-4 h-4 text-stone-500 group-hover:text-amber-600 transition-transform duration-200 group-hover:translate-y-0.5" />
+              <ChevronDown className="w-4 h-4 text-stone-500 dark:text-stone-400 group-hover:text-amber-600 dark:group-hover:text-amber-400 transition-transform duration-200 group-hover:translate-y-0.5" />
             </button>
-            <p className="text-[11px] text-stone-400 mt-2 font-medium">
+            <p className="text-[11px] text-stone-400 dark:text-stone-500 mt-2 font-medium">
               {t('showingDiariesCount', { current: displayedDiaries.length, total: filteredDiaries.length })}
             </p>
           </div>
         )}
 
         {filteredDiaries.length > INITIAL_VISIBLE_COUNT && visibleCount >= filteredDiaries.length && (
-          <div className="text-center py-2 text-xs text-stone-400 font-medium">
+          <div className="text-center py-2 text-xs text-stone-400 dark:text-stone-500 font-medium">
             ✓ {t('allDiariesLoaded')}
           </div>
         )}
       </div>
       ) : isInitialSyncing && diaries.length === 0 ? (
-        <div className="bg-white rounded-2xl border border-stone-200 p-12 text-center max-w-lg mx-auto space-y-3 shadow-sm">
-          <div className="w-12 h-12 rounded-2xl bg-amber-100 text-amber-700 flex items-center justify-center mx-auto">
+        <div className="bg-white dark:bg-stone-900 rounded-2xl border border-stone-200 dark:border-stone-800 p-12 text-center max-w-lg mx-auto space-y-3 shadow-sm">
+          <div className="w-12 h-12 rounded-2xl bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300 flex items-center justify-center mx-auto">
             <Loader2 className="w-6 h-6 animate-spin" />
           </div>
-          <h3 className="text-base font-bold text-stone-900">
+          <h3 className="text-base font-bold text-stone-900 dark:text-stone-100">
             {t('feedLoadingTitle')}
           </h3>
-          <p className="text-xs text-stone-500">
+          <p className="text-xs text-stone-500 dark:text-stone-400">
             {t('feedLoadingDesc')}
           </p>
         </div>
       ) : (
         /* Empty State */
-        <div className="bg-white rounded-2xl border border-dashed border-stone-300 p-12 text-center max-w-lg mx-auto space-y-4">
-          <div className="w-12 h-12 rounded-2xl bg-amber-100 text-amber-700 flex items-center justify-center mx-auto">
+        <div className="bg-white dark:bg-stone-900 rounded-2xl border border-dashed border-stone-300 dark:border-stone-700 p-12 text-center max-w-lg mx-auto space-y-4">
+          <div className="w-12 h-12 rounded-2xl bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300 flex items-center justify-center mx-auto">
             <Compass className="w-6 h-6" />
           </div>
           <div>
-            <h3 className="text-base font-bold text-stone-900">
+            <h3 className="text-base font-bold text-stone-900 dark:text-stone-100">
               {t('feedEmptyTitle')}
             </h3>
-            <p className="text-xs text-stone-500 mt-1">
+            <p className="text-xs text-stone-500 dark:text-stone-400 mt-1">
               {t('feedEmptyDesc')}
             </p>
           </div>

@@ -124,10 +124,10 @@ const HELP_COPY: Record<SupportedLanguage, HelpCopy> = {
       '1단계 잠금 해제 후 블로그 관리자 로그인 (Google)으로 인증하면, 작성·수정한 일기와 사진을 서버 데이터베이스에 업로드하고 삭제 내역을 동기화할 수 있습니다.',
     autoDiaryTitle: '자동 위치·일기 작성',
     autoDiaryItems: [
-      '앱 사용 패스워드를 해제하면 설정 메뉴에 자동 위치·일기 작성 스위치가 나타납니다.',
-      '스위치를 ON으로 켜면 설정한 주기(기본 60분, 5~120분 프리셋 또는 직접 입력)마다 현재 GPS 위치와 이동 거리를 확인합니다.',
-      '이전 기록 위치에서 일정 거리 이상 이동했을 때 해당 지역과 주소로 여행 발자취 일기를 자동 생성합니다.',
-      '지금 기록 버튼을 누르면 주기를 기다리지 않고 즉시 위치 확인 및 기록을 실행합니다 (OFF 상태에서는 비활성화).',
+      '앱 사용 패스워드를 해제하면 메뉴에 자동 위치·일기 작성 스위치가 나타납니다.',
+      '스위치를 ON으로 켜면 주기 간격(5~120분 또는 1~1440분) 또는 지정 시각(예: 18:00)을 선택해 정해진 시간에 GPS 위치와 주소로 일기를 자동 저장합니다.',
+      '앱이 열려 있거나 백그라운드 탭으로 전환된 상태에서도 워커 타이머와 직전 GPS 유지 기능으로 정시에 자동 저장되며, 일시적인 GPS 지연 시 30초 후 자동 재시도합니다.',
+      '지금 기록 버튼을 누르면 예정 시각을 기다리지 않고 즉시 기록하며, 모바일 화면 잠금이나 앱 완전 종료로 OS가 웹 실행을 중지한 경우에도 다시 열면 즉시 이어서 기록됩니다.',
     ],
     feedSectionTitle: '일기 작성 및 블로그 피드',
     feedItems: [
@@ -206,9 +206,9 @@ const HELP_COPY: Record<SupportedLanguage, HelpCopy> = {
     autoDiaryTitle: 'Auto Location & Diary',
     autoDiaryItems: [
       'Once App Passcode is unlocked, the Auto Location & Diary switch appears in the menu.',
-      'When ON, it checks GPS and travel distance at the configured interval (default 60 min; 5–120 min presets or custom).',
-      'When you move beyond a minimum distance from the previous entry, a new travel entry is created automatically.',
-      'Tap Record Now to run a check immediately (disabled while OFF).',
+      'When ON, choose either an Interval (1–1440 min) or a Fixed Time (e.g., 18:00) to automatically record your GPS location and address right on schedule.',
+      'Even when minimized to a background tab, the Web Worker timer and last-known GPS fallback save on schedule and retry after 30s on weak GPS signals.',
+      'Tap Record Now to save immediately; if mobile OS suspends execution while screen-locked or closed, missed records are saved right when you reopen.',
     ],
     feedSectionTitle: 'Writing & Blog Feed',
     feedItems: [
@@ -287,9 +287,9 @@ const HELP_COPY: Record<SupportedLanguage, HelpCopy> = {
     autoDiaryTitle: '自動位置・日記記録',
     autoDiaryItems: [
       'アプリパスワード解除後、メニューに「自動位置・日記記録」スイッチが表示されます。',
-      'ONにすると設定間隔（既定60分、5〜120分プリセットまたは手入力）ごとにGPSと移動距離を確認します。',
-      '前回記録地点から一定距離以上移動すると、その地域と住所で旅日記を自動生成します。',
-      '「今すぐ記録」で待たずに即時記録できます（OFF時は無効）。',
+      'ONにすると間隔指定（1〜1440分）または時刻指定（例: 18:00）を選び、設定時刻になるとGPS位置と住所で自動保存します。',
+      '画面表示中だけでなくバックグラウンドタブ状態でもWeb Workerと直前GPS保持により定時保存され、GPS信号が一時的に弱い場合は30秒後に自動再試行します。',
+      '「今すぐ記録」で即時保存でき、画面ロック・アプリ完全終了によりOSで停止していた場合も再開直後に自動で補完記録されます。',
     ],
     feedSectionTitle: '日記作成・ブログフィード',
     feedItems: [
@@ -368,9 +368,9 @@ const HELP_COPY: Record<SupportedLanguage, HelpCopy> = {
     autoDiaryTitle: 'Tự động vị trí & nhật ký',
     autoDiaryItems: [
       'Khi mở khóa mật khẩu, công tắc Tự động vị trí & nhật ký sẽ xuất hiện trong menu.',
-      'Khi BẬT, ứng dụng kiểm tra GPS và quãng đường theo chu kỳ (mặc định 60 phút, chọn nhanh 5–120 phút hoặc nhập tay).',
-      'Khi bạn di chuyển đủ xa khỏi điểm ghi trước đó, nhật ký mới sẽ được tạo tự động.',
-      'Nhấn Ghi ngay để kiểm tra và ghi tức thì (tạm khóa khi ở trạng thái OFF).',
+      'Khi BẬT, chọn Theo chu kỳ (1–1440 phút) hoặc Giờ cố định (ví dụ 18:00) để tự động lưu nhật ký GPS đúng thời điểm đã hẹn.',
+      'Ngay cả khi chuyển sang tab nền, bộ đếm Web Worker và GPS dự phòng vẫn tự động lưu đúng giờ và thử lại sau 30 giây nếu tín hiệu yếu.',
+      'Nhấn Ghi ngay để lưu tức thì; nếu OS tạm dừng khi khóa màn hình hoặc đóng hẳn ứng dụng, mục lỡ hẹn sẽ được lưu ngay khi mở lại.',
     ],
     feedSectionTitle: 'Viết nhật ký & Bảng tin',
     feedItems: [
@@ -449,9 +449,9 @@ const HELP_COPY: Record<SupportedLanguage, HelpCopy> = {
     autoDiaryTitle: 'Ubicación y diario automático',
     autoDiaryItems: [
       'Al desbloquear el código, verás el interruptor de Ubicación y diario automático en el menú.',
-      'Al activarlo (ON), comprueba tu GPS y distancia según el intervalo configurado (60 min por defecto; 5–120 min).',
-      'Si te desplazas una distancia mínima desde la entrada anterior, crea automáticamente un nuevo registro.',
-      'Pulsa Registrar ahora para comprobar al momento (desactivado cuando está en OFF).',
+      'Al activarlo (ON), elige Intervalo (1–1440 min) o Hora fija (p. ej. 18:00) para guardar tu ubicación GPS automáticamente a la hora programada.',
+      'Incluso en pestañas en segundo plano, el temporizador Web Worker y el respaldo de último GPS guardan a la hora programada y reintentan a los 30s si hay poca señal.',
+      'Pulsa Registrar ahora para guardar al instante; si el SO suspende la app al bloquear o cerrar, las entradas pendientes se registran al reabrirla.',
     ],
     feedSectionTitle: 'Redacción y muro de diarios',
     feedItems: [
@@ -518,7 +518,7 @@ export const AppHelpModal: React.FC<AppHelpModalProps> = ({ isOpen, onClose }) =
       onClick={onClose}
     >
       <div
-        className="w-full max-w-2xl bg-white rounded-2xl shadow-2xl border border-stone-200 overflow-hidden flex flex-col max-h-[90vh]"
+        className="w-full max-w-2xl bg-white dark:bg-stone-900 rounded-2xl shadow-2xl border border-stone-200 dark:border-stone-800 overflow-hidden flex flex-col max-h-[90vh]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -549,7 +549,7 @@ export const AppHelpModal: React.FC<AppHelpModalProps> = ({ isOpen, onClose }) =
         </div>
 
         {/* Navigation Tabs */}
-        <div className="px-4 sm:px-5 pt-3 bg-stone-50 border-b border-stone-200 flex items-center gap-1.5 overflow-x-auto shrink-0">
+        <div className="px-4 sm:px-5 pt-3 bg-stone-50 dark:bg-stone-950/60 border-b border-stone-200 dark:border-stone-800 flex items-center gap-1.5 overflow-x-auto shrink-0">
           {tabs.map((tab) => {
             const active = activeTab === tab.id;
             return (
@@ -559,8 +559,8 @@ export const AppHelpModal: React.FC<AppHelpModalProps> = ({ isOpen, onClose }) =
                 onClick={() => setActiveTab(tab.id)}
                 className={`flex items-center gap-1.5 px-3 py-2 text-xs font-bold rounded-t-xl border-b-2 transition whitespace-nowrap cursor-pointer ${
                   active
-                    ? 'border-amber-600 text-amber-700 bg-white'
-                    : 'border-transparent text-stone-500 hover:text-stone-800 hover:bg-stone-100/80'
+                    ? 'border-amber-600 dark:border-amber-500 text-amber-700 dark:text-amber-300 bg-white dark:bg-stone-900'
+                    : 'border-transparent text-stone-500 dark:text-stone-400 hover:text-stone-800 dark:hover:text-stone-200 hover:bg-stone-100/80 dark:hover:bg-stone-800/60'
                 }`}
               >
                 {tab.icon}
@@ -571,52 +571,52 @@ export const AppHelpModal: React.FC<AppHelpModalProps> = ({ isOpen, onClose }) =
         </div>
 
         {/* Body */}
-        <div className="p-4 sm:p-5 overflow-y-auto space-y-4 text-stone-700 text-xs sm:text-sm leading-relaxed">
+        <div className="p-4 sm:p-5 overflow-y-auto space-y-4 text-stone-700 dark:text-stone-300 text-xs sm:text-sm leading-relaxed">
           {activeTab === 'overview' && (
             <>
-              <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200/80">
-                <div className="flex items-center gap-2 font-bold text-amber-900 mb-1">
-                  <Sparkles className="w-4 h-4 text-amber-600 shrink-0" />
+              <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-800/50">
+                <div className="flex items-center gap-2 font-bold text-amber-900 dark:text-amber-300 mb-1">
+                  <Sparkles className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
                   <span>{copy.overviewIntroTitle}</span>
                 </div>
-                <p className="text-xs text-amber-900/90 leading-relaxed">{copy.overviewIntroBody}</p>
+                <p className="text-xs text-amber-900/90 dark:text-amber-100/85 leading-relaxed">{copy.overviewIntroBody}</p>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="p-3.5 rounded-xl bg-stone-50 border border-stone-200 space-y-1.5">
-                  <div className="flex items-center gap-2 font-bold text-stone-900 text-xs sm:text-sm">
-                    <BookOpen className="w-4 h-4 text-amber-600 shrink-0" />
+                <div className="p-3.5 rounded-xl bg-stone-50 dark:bg-stone-800/70 border border-stone-200 dark:border-stone-700 space-y-1.5">
+                  <div className="flex items-center gap-2 font-bold text-stone-900 dark:text-stone-100 text-xs sm:text-sm">
+                    <BookOpen className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
                     <span>{copy.overviewCard1Title}</span>
                   </div>
-                  <p className="text-xs text-stone-600">{copy.overviewCard1Body}</p>
+                  <p className="text-xs text-stone-600 dark:text-stone-300">{copy.overviewCard1Body}</p>
                 </div>
 
-                <div className="p-3.5 rounded-xl bg-stone-50 border border-stone-200 space-y-1.5">
-                  <div className="flex items-center gap-2 font-bold text-stone-900 text-xs sm:text-sm">
-                    <Globe className="w-4 h-4 text-emerald-600 shrink-0" />
+                <div className="p-3.5 rounded-xl bg-stone-50 dark:bg-stone-800/70 border border-stone-200 dark:border-stone-700 space-y-1.5">
+                  <div className="flex items-center gap-2 font-bold text-stone-900 dark:text-stone-100 text-xs sm:text-sm">
+                    <Globe className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
                     <span>{copy.overviewCard2Title}</span>
                   </div>
-                  <p className="text-xs text-stone-600">{copy.overviewCard2Body}</p>
+                  <p className="text-xs text-stone-600 dark:text-stone-300">{copy.overviewCard2Body}</p>
                 </div>
 
-                <div className="p-3.5 rounded-xl bg-stone-50 border border-stone-200 space-y-1.5">
-                  <div className="flex items-center gap-2 font-bold text-stone-900 text-xs sm:text-sm">
-                    <PenSquare className="w-4 h-4 text-amber-600 shrink-0" />
+                <div className="p-3.5 rounded-xl bg-stone-50 dark:bg-stone-800/70 border border-stone-200 dark:border-stone-700 space-y-1.5">
+                  <div className="flex items-center gap-2 font-bold text-stone-900 dark:text-stone-100 text-xs sm:text-sm">
+                    <PenSquare className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
                     <span>{copy.overviewCard3Title}</span>
                   </div>
-                  <p className="text-xs text-stone-600">{copy.overviewCard3Body}</p>
+                  <p className="text-xs text-stone-600 dark:text-stone-300">{copy.overviewCard3Body}</p>
                 </div>
 
-                <div className="p-3.5 rounded-xl bg-stone-50 border border-stone-200 space-y-1.5">
-                  <div className="flex items-center gap-2 font-bold text-stone-900 text-xs sm:text-sm">
-                    <Smartphone className="w-4 h-4 text-stone-700 shrink-0" />
+                <div className="p-3.5 rounded-xl bg-stone-50 dark:bg-stone-800/70 border border-stone-200 dark:border-stone-700 space-y-1.5">
+                  <div className="flex items-center gap-2 font-bold text-stone-900 dark:text-stone-100 text-xs sm:text-sm">
+                    <Smartphone className="w-4 h-4 text-stone-700 dark:text-stone-300 shrink-0" />
                     <span>{copy.overviewCard4Title}</span>
                   </div>
-                  <p className="text-xs text-stone-600">{copy.overviewCard4Body}</p>
+                  <p className="text-xs text-stone-600 dark:text-stone-300">{copy.overviewCard4Body}</p>
                 </div>
               </div>
 
-              <div className="p-3 rounded-xl bg-stone-100 border border-stone-200 text-xs text-stone-600">
+              <div className="p-3 rounded-xl bg-stone-100 dark:bg-stone-800/80 border border-stone-200 dark:border-stone-700 text-xs text-stone-600 dark:text-stone-300">
                 {copy.overviewTip}
               </div>
             </>
@@ -625,58 +625,58 @@ export const AppHelpModal: React.FC<AppHelpModalProps> = ({ isOpen, onClose }) =
           {activeTab === 'auth_auto' && (
             <>
               <div className="space-y-2.5">
-                <h3 className="text-xs sm:text-sm font-bold text-stone-900 flex items-center gap-1.5">
-                  <ShieldCheck className="w-4 h-4 text-emerald-600" />
+                <h3 className="text-xs sm:text-sm font-bold text-stone-900 dark:text-stone-100 flex items-center gap-1.5">
+                  <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
                   <span>{copy.authSectionTitle}</span>
                 </h3>
 
-                <div className="p-3.5 rounded-xl bg-stone-50 border border-stone-200 space-y-2">
+                <div className="p-3.5 rounded-xl bg-stone-50 dark:bg-stone-800/70 border border-stone-200 dark:border-stone-700 space-y-2">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-stone-800">{copy.authReadOnlyTitle}</span>
-                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-stone-200 text-stone-700 font-bold">
+                    <span className="text-xs font-bold text-stone-800 dark:text-stone-100">{copy.authReadOnlyTitle}</span>
+                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-stone-200 dark:bg-stone-700 text-stone-700 dark:text-stone-200 font-bold">
                       {copy.authReadOnlyBadge}
                     </span>
                   </div>
-                  <p className="text-xs text-stone-600">{copy.authReadOnlyBody}</p>
+                  <p className="text-xs text-stone-600 dark:text-stone-300">{copy.authReadOnlyBody}</p>
                 </div>
 
-                <div className="p-3.5 rounded-xl bg-amber-50/70 border border-amber-200 space-y-2">
+                <div className="p-3.5 rounded-xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/50 space-y-2">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-amber-900 flex items-center gap-1.5">
-                      <KeyRound className="w-3.5 h-3.5 text-amber-600" />
+                    <span className="text-xs font-bold text-amber-900 dark:text-amber-300 flex items-center gap-1.5">
+                      <KeyRound className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
                       {copy.authStep1Title}
                     </span>
-                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-200/80 text-amber-900 font-bold">
+                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-200/80 dark:bg-amber-900/60 text-amber-900 dark:text-amber-200 font-bold">
                       {copy.authStep1Badge}
                     </span>
                   </div>
-                  <ul className="text-xs text-stone-700 space-y-1 list-disc pl-4">
+                  <ul className="text-xs text-stone-700 dark:text-stone-300 space-y-1 list-disc pl-4">
                     {copy.authStep1Items.map((item, idx) => (
                       <li key={idx}>{item}</li>
                     ))}
                   </ul>
                 </div>
 
-                <div className="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-200 space-y-2">
+                <div className="p-3.5 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/50 space-y-2">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-emerald-900 flex items-center gap-1.5">
-                      <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+                    <span className="text-xs font-bold text-emerald-900 dark:text-emerald-300 flex items-center gap-1.5">
+                      <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
                       {copy.authStep2Title}
                     </span>
-                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-200/80 text-emerald-900 font-bold">
+                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-200/80 dark:bg-emerald-900/60 text-emerald-900 dark:text-emerald-200 font-bold">
                       {copy.authStep2Badge}
                     </span>
                   </div>
-                  <p className="text-xs text-stone-700">{copy.authStep2Body}</p>
+                  <p className="text-xs text-stone-700 dark:text-stone-300">{copy.authStep2Body}</p>
                 </div>
               </div>
 
-              <div className="p-3.5 rounded-xl bg-stone-50 border border-stone-200 space-y-2">
-                <h3 className="text-xs sm:text-sm font-bold text-stone-900 flex items-center gap-1.5">
-                  <Clock className="w-4 h-4 text-emerald-600" />
+              <div className="p-3.5 rounded-xl bg-stone-50 dark:bg-stone-800/70 border border-stone-200 dark:border-stone-700 space-y-2">
+                <h3 className="text-xs sm:text-sm font-bold text-stone-900 dark:text-stone-100 flex items-center gap-1.5">
+                  <Clock className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
                   <span>{copy.autoDiaryTitle}</span>
                 </h3>
-                <ul className="text-xs text-stone-600 space-y-1 list-disc pl-4">
+                <ul className="text-xs text-stone-600 dark:text-stone-300 space-y-1 list-disc pl-4">
                   {copy.autoDiaryItems.map((item, idx) => (
                     <li key={idx}>{item}</li>
                   ))}
@@ -687,24 +687,24 @@ export const AppHelpModal: React.FC<AppHelpModalProps> = ({ isOpen, onClose }) =
 
           {activeTab === 'feed_map' && (
             <>
-              <div className="p-3.5 rounded-xl bg-stone-50 border border-stone-200 space-y-2">
-                <h3 className="text-xs sm:text-sm font-bold text-stone-900 flex items-center gap-1.5">
-                  <Camera className="w-4 h-4 text-amber-600" />
+              <div className="p-3.5 rounded-xl bg-stone-50 dark:bg-stone-800/70 border border-stone-200 dark:border-stone-700 space-y-2">
+                <h3 className="text-xs sm:text-sm font-bold text-stone-900 dark:text-stone-100 flex items-center gap-1.5">
+                  <Camera className="w-4 h-4 text-amber-600 dark:text-amber-400" />
                   <span>{copy.feedSectionTitle}</span>
                 </h3>
-                <ul className="text-xs text-stone-600 space-y-1.5 list-disc pl-4">
+                <ul className="text-xs text-stone-600 dark:text-stone-300 space-y-1.5 list-disc pl-4">
                   {copy.feedItems.map((item, idx) => (
                     <li key={idx}>{item}</li>
                   ))}
                 </ul>
               </div>
 
-              <div className="p-3.5 rounded-xl bg-stone-50 border border-stone-200 space-y-2">
-                <h3 className="text-xs sm:text-sm font-bold text-stone-900 flex items-center gap-1.5">
-                  <Route className="w-4 h-4 text-amber-600" />
+              <div className="p-3.5 rounded-xl bg-stone-50 dark:bg-stone-800/70 border border-stone-200 dark:border-stone-700 space-y-2">
+                <h3 className="text-xs sm:text-sm font-bold text-stone-900 dark:text-stone-100 flex items-center gap-1.5">
+                  <Route className="w-4 h-4 text-amber-600 dark:text-amber-400" />
                   <span>{copy.mapSectionTitle}</span>
                 </h3>
-                <ul className="text-xs text-stone-600 space-y-1.5 list-disc pl-4">
+                <ul className="text-xs text-stone-600 dark:text-stone-300 space-y-1.5 list-disc pl-4">
                   {copy.mapItems.map((item, idx) => (
                     <li key={idx}>{item}</li>
                   ))}
@@ -715,44 +715,44 @@ export const AppHelpModal: React.FC<AppHelpModalProps> = ({ isOpen, onClose }) =
 
           {activeTab === 'sync_data' && (
             <>
-              <div className="p-3.5 rounded-xl bg-stone-50 border border-stone-200 space-y-2.5">
-                <h3 className="text-xs sm:text-sm font-bold text-stone-900 flex items-center gap-1.5">
-                  <Wifi className="w-4 h-4 text-emerald-600" />
+              <div className="p-3.5 rounded-xl bg-stone-50 dark:bg-stone-800/70 border border-stone-200 dark:border-stone-700 space-y-2.5">
+                <h3 className="text-xs sm:text-sm font-bold text-stone-900 dark:text-stone-100 flex items-center gap-1.5">
+                  <Wifi className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
                   <span>{copy.syncSectionTitle}</span>
                 </h3>
-                <p className="text-xs text-stone-600">{copy.syncSectionBody}</p>
+                <p className="text-xs text-stone-600 dark:text-stone-300">{copy.syncSectionBody}</p>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                  <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-xs">
-                    <div className="font-bold text-emerald-800 flex items-center gap-1 mb-0.5">
-                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                  <div className="p-2.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/60 text-xs">
+                    <div className="font-bold text-emerald-800 dark:text-emerald-300 flex items-center gap-1 mb-0.5">
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
                       <span>{copy.syncBadgeSynced}</span>
                     </div>
-                    <p className="text-[11px] text-emerald-900/80">{copy.syncBadgeSyncedDesc}</p>
+                    <p className="text-[11px] text-emerald-900/80 dark:text-emerald-100/80">{copy.syncBadgeSyncedDesc}</p>
                   </div>
-                  <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-xs">
-                    <div className="font-bold text-amber-800 flex items-center gap-1 mb-0.5">
-                      <CloudUpload className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                  <div className="p-2.5 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 text-xs">
+                    <div className="font-bold text-amber-800 dark:text-amber-300 flex items-center gap-1 mb-0.5">
+                      <CloudUpload className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
                       <span>{copy.syncBadgeModified}</span>
                     </div>
-                    <p className="text-[11px] text-amber-900/80">{copy.syncBadgeModifiedDesc}</p>
+                    <p className="text-[11px] text-amber-900/80 dark:text-amber-100/80">{copy.syncBadgeModifiedDesc}</p>
                   </div>
-                  <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-xs">
-                    <div className="font-bold text-rose-800 flex items-center gap-1 mb-0.5">
-                      <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                  <div className="p-2.5 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/60 text-xs">
+                    <div className="font-bold text-rose-800 dark:text-rose-300 flex items-center gap-1 mb-0.5">
+                      <AlertTriangle className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400 shrink-0" />
                       <span>{copy.syncBadgeNotOnServer}</span>
                     </div>
-                    <p className="text-[11px] text-rose-900/80">{copy.syncBadgeNotOnServerDesc}</p>
+                    <p className="text-[11px] text-rose-900/80 dark:text-rose-100/80">{copy.syncBadgeNotOnServerDesc}</p>
                   </div>
                 </div>
               </div>
 
-              <div className="p-3.5 rounded-xl bg-stone-50 border border-stone-200 space-y-2">
-                <h3 className="text-xs sm:text-sm font-bold text-stone-900 flex items-center gap-1.5">
-                  <Database className="w-4 h-4 text-amber-600" />
+              <div className="p-3.5 rounded-xl bg-stone-50 dark:bg-stone-800/70 border border-stone-200 dark:border-stone-700 space-y-2">
+                <h3 className="text-xs sm:text-sm font-bold text-stone-900 dark:text-stone-100 flex items-center gap-1.5">
+                  <Database className="w-4 h-4 text-amber-600 dark:text-amber-400" />
                   <span>{copy.dataSectionTitle}</span>
                 </h3>
-                <p className="text-xs text-stone-600">{copy.dataSectionBody}</p>
-                <ul className="text-xs text-stone-600 space-y-1 list-disc pl-4">
+                <p className="text-xs text-stone-600 dark:text-stone-300">{copy.dataSectionBody}</p>
+                <ul className="text-xs text-stone-600 dark:text-stone-300 space-y-1 list-disc pl-4">
                   {copy.dataItems.map((item, idx) => (
                     <li key={idx}>{item}</li>
                   ))}
@@ -763,13 +763,13 @@ export const AppHelpModal: React.FC<AppHelpModalProps> = ({ isOpen, onClose }) =
         </div>
 
         {/* Footer */}
-        <div className="px-5 py-3 bg-stone-50 border-t border-stone-200 flex items-center justify-between gap-3 shrink-0">
-          <span className="text-[11px] text-stone-500">{copy.footerHint}</span>
+        <div className="px-5 py-3 bg-stone-50 dark:bg-stone-950/60 border-t border-stone-200 dark:border-stone-800 flex items-center justify-between gap-3 shrink-0">
+          <span className="text-[11px] text-stone-500 dark:text-stone-400">{copy.footerHint}</span>
           <button
             id="btn-confirm-help-modal"
             type="button"
             onClick={onClose}
-            className="px-4 py-1.5 rounded-xl bg-stone-900 hover:bg-stone-800 text-white text-xs font-bold transition cursor-pointer shrink-0"
+            className="px-4 py-1.5 rounded-xl bg-stone-900 dark:bg-amber-600 hover:bg-stone-800 dark:hover:bg-amber-500 text-white text-xs font-bold transition cursor-pointer shrink-0"
           >
             {copy.confirmBtn}
           </button>
