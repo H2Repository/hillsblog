@@ -54,6 +54,9 @@ interface NavbarProps {
   onTriggerAutoDiaryNow?: () => Promise<void> | void;
   isAutoDiaryRunning?: boolean;
   isAutoWakeLockActive?: boolean;
+  isBackgroundKeepAliveActive?: boolean;
+  isKeepAliveBlockedByAutoplay?: boolean;
+  onUnlockKeepAlive?: () => void;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -73,6 +76,9 @@ export const Navbar: React.FC<NavbarProps> = ({
   onTriggerAutoDiaryNow,
   isAutoDiaryRunning = false,
   isAutoWakeLockActive = false,
+  isBackgroundKeepAliveActive = false,
+  isKeepAliveBlockedByAutoplay = false,
+  onUnlockKeepAlive,
 }) => {
   const { t } = useLanguage();
   const { themeMode, systemTheme, setThemeMode } = useTheme();
@@ -697,44 +703,89 @@ export const Navbar: React.FC<NavbarProps> = ({
                               </>
                             )}
 
-                            {(autoDiarySettings.enabled || autoDiarySettings.lastAutoDiaryAt) && (
-                              <div className="text-[9px] text-stone-400 space-y-0.5 pt-0.5">
-                                <div className="flex items-center justify-between gap-1">
-                                  {autoDiarySettings.enabled && autoDiarySettings.nextAutoDiaryAt ? (
-                                    <span className="text-emerald-400/90 truncate font-mono">
-                                      {t('menuAutoNextCheck', {
-                                        time: formatScheduledClock(autoDiarySettings.nextAutoDiaryAt, {
-                                          includeSeconds: autoDiarySettings.scheduleMode !== 'time',
-                                          showTomorrowPrefix: autoDiarySettings.scheduleMode === 'time',
-                                        }),
-                                      })}
-                                    </span>
-                                  ) : (
-                                    <span>{t('menuAutoOffStatus')}</span>
-                                  )}
-                                  {autoDiarySettings.lastAutoDiaryAt && (
-                                    <span className="shrink-0 font-mono">
-                                      {t('menuAutoLastRun', {
-                                        time: formatScheduledClock(autoDiarySettings.lastAutoDiaryAt, {
-                                          includeSeconds: false,
-                                        }),
-                                      })}
-                                    </span>
-                                  )}
+                                {/* Background Keep-Alive Toggle */}
+                                <div className="flex items-center justify-between gap-2 pt-1 mt-0.5 border-t border-stone-700/60">
+                                  <span className={`text-[10px] font-semibold truncate ${autoDiarySettings.enabled ? 'text-stone-300' : 'text-stone-500'}`}>
+                                    {t('menuAutoKeepAliveLabel')}
+                                  </span>
+                                  <button
+                                    id="btn-menu-toggle-bg-keepalive"
+                                    type="button"
+                                    disabled={!autoDiarySettings.enabled}
+                                    onClick={() => {
+                                      const nextKeepAlive = autoDiarySettings.backgroundKeepAlive === false;
+                                      updateAutoDiarySettings({ backgroundKeepAlive: nextKeepAlive });
+                                      if (nextKeepAlive) {
+                                        onUnlockKeepAlive?.();
+                                      }
+                                      flashAutoSaved();
+                                    }}
+                                    className={`px-2 py-0.5 rounded-full text-[9.5px] font-bold border transition shrink-0 ${
+                                      !autoDiarySettings.enabled
+                                        ? 'bg-stone-800/60 text-stone-500 border-stone-700/60 opacity-60 cursor-not-allowed'
+                                        : autoDiarySettings.backgroundKeepAlive !== false
+                                          ? 'bg-sky-500/20 text-sky-300 border-sky-500/40 cursor-pointer'
+                                          : 'bg-stone-700/70 text-stone-400 border-stone-600 cursor-pointer'
+                                    }`}
+                                  >
+                                    {autoDiarySettings.backgroundKeepAlive !== false ? 'ON' : 'OFF'}
+                                  </button>
                                 </div>
-                                {autoDiarySettings.enabled && (
-                                  <div className="flex items-center justify-between gap-1 text-[8.5px] leading-tight text-stone-400/90">
-                                    <span>{t('menuAutoForegroundHint')}</span>
-                                    {isAutoWakeLockActive && (
-                                      <span className="shrink-0 px-1 py-0.2 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-semibold">
-                                        {t('menuAutoWakeLockOn')}
-                                      </span>
+
+                                {(autoDiarySettings.enabled || autoDiarySettings.lastAutoDiaryAt) && (
+                                  <div className="text-[9px] text-stone-400 space-y-0.5 pt-0.5">
+                                    <div className="flex items-center justify-between gap-1">
+                                      {autoDiarySettings.enabled && autoDiarySettings.nextAutoDiaryAt ? (
+                                        <span className="text-emerald-400/90 truncate font-mono">
+                                          {t('menuAutoNextCheck', {
+                                            time: formatScheduledClock(autoDiarySettings.nextAutoDiaryAt, {
+                                              includeSeconds: autoDiarySettings.scheduleMode !== 'time',
+                                              showTomorrowPrefix: autoDiarySettings.scheduleMode === 'time',
+                                            }),
+                                          })}
+                                        </span>
+                                      ) : (
+                                        <span>{t('menuAutoOffStatus')}</span>
+                                      )}
+                                      {autoDiarySettings.lastAutoDiaryAt && (
+                                        <span className="shrink-0 font-mono">
+                                          {t('menuAutoLastRun', {
+                                            time: formatScheduledClock(autoDiarySettings.lastAutoDiaryAt, {
+                                              includeSeconds: false,
+                                            }),
+                                          })}
+                                        </span>
+                                      )}
+                                    </div>
+                                    {autoDiarySettings.enabled && (
+                                      <div className="space-y-1 text-[8.5px] leading-tight text-stone-400/90">
+                                        <span>{t('menuAutoForegroundHint')}</span>
+                                        <div className="flex flex-wrap items-center gap-1">
+                                          {isBackgroundKeepAliveActive && (
+                                            <span className="shrink-0 px-1.5 py-0.2 rounded bg-sky-500/15 text-sky-300 border border-sky-500/30 font-semibold">
+                                              {t('menuAutoKeepAliveOn')}
+                                            </span>
+                                          )}
+                                          {isKeepAliveBlockedByAutoplay && autoDiarySettings.backgroundKeepAlive !== false && (
+                                            <button
+                                              type="button"
+                                              onClick={() => onUnlockKeepAlive?.()}
+                                              className="shrink-0 px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 font-semibold cursor-pointer"
+                                            >
+                                              {t('menuAutoKeepAliveTapHint')}
+                                            </button>
+                                          )}
+                                          {isAutoWakeLockActive && (
+                                            <span className="shrink-0 px-1.5 py-0.2 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-semibold">
+                                              {t('menuAutoWakeLockOn')}
+                                            </span>
+                                          )}
+                                        </div>
+                                      </div>
                                     )}
                                   </div>
                                 )}
                               </div>
-                            )}
-                          </div>
 
                           <button
                             id="btn-menu-lock-local"

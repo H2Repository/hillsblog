@@ -37,17 +37,21 @@ import {
 } from './utils/geo';
 import {
   acquireAutoDiaryCrossTabLock,
+  BackgroundKeepAliveController,
   computeNextAutoDiaryAt,
   createAutoDiaryWorker,
+  createBackgroundKeepAlive,
   notifyAutoDiarySavedInBackground,
   registerAutoDiaryBackgroundSync,
   releaseAutoDiaryCrossTabLock,
+  syncAutoDiaryScheduleToSw,
   AutoDiaryWorkerController,
 } from './services/autoDiaryScheduler';
 import { getCachedDiaryTranslation, hasKorean, translateDiaryAsync } from './utils/translationService';
 import { 
   getAllLocalDiaries, 
   getLocalDiaryById,
+  getLocalMeta,
   saveLocalDiary,
   saveMultipleLocalDiaries,
   deleteLocalDiary,
@@ -145,7 +149,10 @@ export default function App() {
   const latestWatchedGpsRef = useRef<GpsResult | null>(null);
   const autoRetryCountRef = useRef<number>(0);
   const autoDiaryWorkerRef = useRef<AutoDiaryWorkerController | null>(null);
+  const bgKeepAliveRef = useRef<BackgroundKeepAliveController | null>(null);
   const [isAutoWakeLockActive, setIsAutoWakeLockActive] = useState(false);
+  const [isBackgroundKeepAliveActive, setIsBackgroundKeepAliveActive] = useState(false);
+  const [isKeepAliveBlockedByAutoplay, setIsKeepAliveBlockedByAutoplay] = useState(false);
   const lastManualSyncAtRef = useRef<number>(0);
   const lastAutoSyncAtRef = useRef<number>(0);
 
@@ -1371,9 +1378,11 @@ export default function App() {
 
       await saveLocalDiary(autoEntry);
       bootAutoEntriesRef.current = [...bootAutoEntriesRef.current, autoEntry];
-      setDiaries((prev) =>
-        sortDiariesDescending(deduplicateDiaries([autoEntry, ...prev]).deduplicated)
+      const nextDiaryList = sortDiariesDescending(
+        deduplicateDiaries([autoEntry, ...diariesRef.current]).deduplicated
       );
+      saveDiaries(nextDiaryList);
+      setDiaries(nextDiaryList);
       autoRetryCountRef.current = 0;
 
       const nextScheduledAt = currentSettings.enabled
@@ -1388,6 +1397,17 @@ export default function App() {
         lastAutoDiaryAt: nowMs,
         nextAutoDiaryAt: nextScheduledAt,
       });
+
+      syncAutoDiaryScheduleToSw({
+        ...currentSettings,
+        lastAutoDiaryAt: nowMs,
+        nextAutoDiaryAt: nextScheduledAt,
+      }).catch(() => {});
+      registerAutoDiaryBackgroundSync().catch(() => {});
+
+      if (isBackground && isAdminRef.current && (typeof navigator === 'undefined' || navigator.onLine)) {
+        pushUnsyncedDiariesToServer({ bypassCooldown: true }).catch(() => {});
+      }
 
       if (isBackground) {
         notifyAutoDiarySavedInBackground(
@@ -1506,7 +1526,11 @@ export default function App() {
             saveLastKnownGps(fix);
           },
           () => {},
-          { enableHighAccuracy: false, maximumAge: 60_000, timeout: 20_000 }
+          {
+            enableHighAccuracy: autoDiarySettings.backgroundKeepAlive !== false,
+            maximumAge: 15_000,
+            timeout: 15_000,
+          }
         );
       } catch {}
     }
@@ -1525,15 +1549,83 @@ export default function App() {
         } catch {}
       }
     };
-  }, [canEditLocal, autoDiarySettings.enabled]);
+  }, [canEditLocal, autoDiarySettings.enabled, autoDiarySettings.backgroundKeepAlive]);
 
-  // Dedicated Web Worker + exact setTimeout + resume listeners for scheduled auto-diary execution
+  // Background audio + Web Lock keep-alive so timers & GPS continue across app switches / screen-off
+  useEffect(() => {
+    if (!canEditLocal || !autoDiarySettings.enabled || autoDiarySettings.backgroundKeepAlive === false) {
+      bgKeepAliveRef.current?.stop();
+      bgKeepAliveRef.current = null;
+      setIsBackgroundKeepAliveActive(false);
+      setIsKeepAliveBlockedByAutoplay(false);
+      return;
+    }
+
+    const controller = createBackgroundKeepAlive(({ active, blockedByAutoplay }) => {
+      setIsBackgroundKeepAliveActive(active);
+      setIsKeepAliveBlockedByAutoplay(blockedByAutoplay);
+    });
+    bgKeepAliveRef.current = controller;
+    controller.start().catch(() => {});
+
+    return () => {
+      controller.stop();
+      if (bgKeepAliveRef.current === controller) {
+        bgKeepAliveRef.current = null;
+      }
+      setIsBackgroundKeepAliveActive(false);
+      setIsKeepAliveBlockedByAutoplay(false);
+    };
+  }, [canEditLocal, autoDiarySettings.enabled, autoDiarySettings.backgroundKeepAlive]);
+
+  // Dedicated Web Worker + exact setTimeout + freeze/resume IDB reconciliation for background auto-diary execution
   useEffect(() => {
     if (!canEditLocal || !autoDiarySettings.enabled) {
       autoDiaryWorkerRef.current?.dispose();
       autoDiaryWorkerRef.current = null;
       return;
     }
+
+    const reconcileBackgroundAutoSaves = async (): Promise<void> => {
+      try {
+        const [idbDiaries, idbSettings] = await Promise.all([
+          getAllLocalDiaries().catch(() => []),
+          getLocalMeta<{ lastAutoDiaryAt?: number | null; nextAutoDiaryAt?: number | null }>(
+            'hills_blog_auto_diary_settings_v3'
+          ).catch(() => null),
+        ]);
+
+        if (idbDiaries.length > 0) {
+          const currentIds = new Set(diariesRef.current.map((d) => d.id));
+          const swAdded = idbDiaries.filter((d) => !currentIds.has(d.id));
+          if (swAdded.length > 0) {
+            const merged = sortDiariesDescending(
+              deduplicateDiaries([...swAdded, ...diariesRef.current]).deduplicated
+            );
+            saveDiaries(merged);
+            setDiaries(merged);
+            if (isAdminRef.current && (typeof navigator === 'undefined' || navigator.onLine)) {
+              pushUnsyncedDiariesToServer({ bypassCooldown: true }).catch(() => {});
+            }
+          }
+        }
+
+        const currentSettings = autoDiarySettingsRef.current;
+        if (
+          idbSettings &&
+          typeof idbSettings.lastAutoDiaryAt === 'number' &&
+          idbSettings.lastAutoDiaryAt > (currentSettings.lastAutoDiaryAt || 0)
+        ) {
+          updateAutoDiarySettings({
+            lastAutoDiaryAt: idbSettings.lastAutoDiaryAt,
+            nextAutoDiaryAt:
+              typeof idbSettings.nextAutoDiaryAt === 'number'
+                ? idbSettings.nextAutoDiaryAt
+                : currentSettings.nextAutoDiaryAt,
+          });
+        }
+      } catch {}
+    };
 
     const checkDue = () => {
       const settings = autoDiarySettingsRef.current;
@@ -1549,20 +1641,49 @@ export default function App() {
       workerController.schedule(autoDiarySettingsRef.current.nextAutoDiaryAt);
     }
     registerAutoDiaryBackgroundSync().catch(() => {});
+    syncAutoDiaryScheduleToSw(autoDiarySettingsRef.current).catch(() => {});
 
-    const onWakeCheck = () => {
-      checkDue();
+    const onVisibilityWakeCheck = () => {
+      if (document.visibilityState === 'hidden') {
+        const settings = autoDiarySettingsRef.current;
+        if (
+          settings.enabled &&
+          settings.nextAutoDiaryAt &&
+          Date.now() >= settings.nextAutoDiaryAt - 1500 &&
+          !isAutoDiaryRunningRef.current
+        ) {
+          runAutoLocationDiaryCheck('auto');
+        }
+      } else {
+        bgKeepAliveRef.current?.unlockFromGesture();
+        reconcileBackgroundAutoSaves().then(checkDue);
+      }
+    };
+    const onFreezeFlush = () => {
+      const settings = autoDiarySettingsRef.current;
+      if (
+        settings.enabled &&
+        settings.nextAutoDiaryAt &&
+        Date.now() >= settings.nextAutoDiaryAt - 2000 &&
+        !isAutoDiaryRunningRef.current
+      ) {
+        runAutoLocationDiaryCheck('auto');
+      }
     };
     const onFocusOrOnline = () => {
-      checkDue();
+      bgKeepAliveRef.current?.unlockFromGesture();
+      reconcileBackgroundAutoSaves().then(checkDue);
     };
     const onServiceWorkerMessage = (event: MessageEvent) => {
-      if (event?.data?.type === 'AUTO_DIARY_SW_CHECK') {
-        checkDue();
+      if (event?.data?.type === 'AUTO_DIARY_SW_SAVED') {
+        reconcileBackgroundAutoSaves();
+      } else if (event?.data?.type === 'AUTO_DIARY_SW_CHECK') {
+        reconcileBackgroundAutoSaves().then(checkDue);
       }
     };
 
-    document.addEventListener('visibilitychange', onWakeCheck);
+    document.addEventListener('visibilitychange', onVisibilityWakeCheck);
+    document.addEventListener('freeze', onFreezeFlush as EventListener);
     document.addEventListener('resume', onFocusOrOnline as EventListener);
     window.addEventListener('focus', onFocusOrOnline);
     window.addEventListener('pageshow', onFocusOrOnline);
@@ -1572,7 +1693,8 @@ export default function App() {
     }
 
     return () => {
-      document.removeEventListener('visibilitychange', onWakeCheck);
+      document.removeEventListener('visibilitychange', onVisibilityWakeCheck);
+      document.removeEventListener('freeze', onFreezeFlush as EventListener);
       document.removeEventListener('resume', onFocusOrOnline as EventListener);
       window.removeEventListener('focus', onFocusOrOnline);
       window.removeEventListener('pageshow', onFocusOrOnline);
@@ -1591,6 +1713,8 @@ export default function App() {
     if (!canEditLocal || !autoDiarySettings.enabled) return;
     const nextAt = autoDiarySettings.nextAutoDiaryAt;
     autoDiaryWorkerRef.current?.schedule(nextAt);
+    syncAutoDiaryScheduleToSw(autoDiarySettings).catch(() => {});
+    registerAutoDiaryBackgroundSync().catch(() => {});
     if (nextAt && Date.now() >= nextAt && !isAutoDiaryRunningRef.current) {
       runAutoLocationDiaryCheck('auto');
     }
@@ -1788,6 +1912,9 @@ export default function App() {
         onTriggerAutoDiaryNow={() => runAutoLocationDiaryCheck('manual')}
         isAutoDiaryRunning={isAutoDiaryRunning}
         isAutoWakeLockActive={isAutoWakeLockActive}
+        isBackgroundKeepAliveActive={isBackgroundKeepAliveActive}
+        isKeepAliveBlockedByAutoplay={isKeepAliveBlockedByAutoplay}
+        onUnlockKeepAlive={() => bgKeepAliveRef.current?.unlockFromGesture()}
       />
 
       <main className="flex-1 w-full max-w-7xl mx-auto px-2 sm:px-3 lg:px-4 py-3 sm:py-4">

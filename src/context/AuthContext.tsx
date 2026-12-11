@@ -38,6 +38,7 @@ export interface AutoDiarySettings {
   scheduledTime: string;
   lastAutoDiaryAt: number | null;
   nextAutoDiaryAt: number | null;
+  backgroundKeepAlive: boolean;
 }
 
 export interface AppUser {
@@ -230,6 +231,7 @@ function setPersistedLocalEditUnlocked(unlocked: boolean): void {
       localStorage.removeItem(LOCAL_EDIT_UNLOCKED_KEY);
     }
   } catch {}
+  setLocalMeta(LOCAL_EDIT_UNLOCKED_KEY, unlocked ? '1' : null).catch(() => {});
 }
 
 function normalizeAutoDiarySettings(parsed: any): AutoDiarySettings {
@@ -244,6 +246,7 @@ function normalizeAutoDiarySettings(parsed: any): AutoDiarySettings {
   const enabled = Boolean(parsed?.enabled);
   const lastAutoDiaryAt = Number(parsed?.lastAutoDiaryAt) || null;
   const storedNext = Number(parsed?.nextAutoDiaryAt) || null;
+  const backgroundKeepAlive = parsed?.backgroundKeepAlive !== false;
   return {
     enabled,
     scheduleMode,
@@ -254,6 +257,7 @@ function normalizeAutoDiarySettings(parsed: any): AutoDiarySettings {
       ? storedNext ||
         computeNextAutoDiaryAt({ scheduleMode, intervalMinutes, scheduledTime })
       : null,
+    backgroundKeepAlive,
   };
 }
 
@@ -273,6 +277,7 @@ function getInitialAutoDiarySettings(): AutoDiarySettings {
       scheduledTime: DEFAULT_AUTO_DIARY_SCHEDULED_TIME,
       lastAutoDiaryAt: legacyLastAt,
       nextAutoDiaryAt: null,
+      backgroundKeepAlive: true,
     };
   } catch {}
   return {
@@ -282,6 +287,7 @@ function getInitialAutoDiarySettings(): AutoDiarySettings {
     scheduledTime: DEFAULT_AUTO_DIARY_SCHEDULED_TIME,
     lastAutoDiaryAt: null,
     nextAutoDiaryAt: null,
+    backgroundKeepAlive: true,
   };
 }
 
@@ -320,6 +326,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     })();
 
+    if (isLocalEditUnlocked) {
+      setLocalMeta(LOCAL_EDIT_UNLOCKED_KEY, '1').catch(() => {});
+    }
     if (!hasLocalStorageSettings) {
       getLocalMeta<AutoDiarySettings>(AUTO_DIARY_SETTINGS_KEY)
         .then((idbSettings) => {
@@ -331,6 +340,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           setAutoDiarySettings(restored);
         })
         .catch(() => {});
+    } else {
+      setLocalMeta(AUTO_DIARY_SETTINGS_KEY, autoDiarySettings).catch(() => {});
     }
     return () => {
       active = false;
@@ -511,6 +522,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const nextEnabled = patch.enabled !== undefined ? Boolean(patch.enabled) : prev.enabled;
       const nextLastAt =
         patch.lastAutoDiaryAt !== undefined ? patch.lastAutoDiaryAt : prev.lastAutoDiaryAt;
+      const nextBackgroundKeepAlive =
+        patch.backgroundKeepAlive !== undefined
+          ? Boolean(patch.backgroundKeepAlive)
+          : prev.backgroundKeepAlive;
 
       let nextScheduledAt = prev.nextAutoDiaryAt;
       if (!nextEnabled) {
@@ -538,6 +553,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         scheduledTime: nextScheduledTime,
         lastAutoDiaryAt: nextLastAt,
         nextAutoDiaryAt: nextScheduledAt,
+        backgroundKeepAlive: nextBackgroundKeepAlive,
       };
       persistAutoDiarySettings(updated);
       return updated;

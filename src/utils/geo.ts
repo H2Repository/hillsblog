@@ -1,4 +1,5 @@
 import { GeoLocation } from '../types';
+import { setLocalMeta } from './localDb';
 
 export interface GpsResult {
   lat: number;
@@ -11,17 +12,16 @@ const LAST_KNOWN_GPS_KEY = 'hills_last_known_gps_v1';
 
 export function saveLastKnownGps(pos: GpsResult): void {
   if (!pos || !Number.isFinite(pos.lat) || !Number.isFinite(pos.lng)) return;
+  const payload: GpsResult = {
+    lat: pos.lat,
+    lng: pos.lng,
+    accuracy: Math.round(pos.accuracy || 50),
+    timestamp: Number(pos.timestamp) || Date.now(),
+  };
   try {
-    localStorage.setItem(
-      LAST_KNOWN_GPS_KEY,
-      JSON.stringify({
-        lat: pos.lat,
-        lng: pos.lng,
-        accuracy: Math.round(pos.accuracy || 50),
-        timestamp: Number(pos.timestamp) || Date.now(),
-      })
-    );
+    localStorage.setItem(LAST_KNOWN_GPS_KEY, JSON.stringify(payload));
   } catch {}
+  setLocalMeta(LAST_KNOWN_GPS_KEY, payload).catch(() => {});
 }
 
 export function getLastKnownGps(maxAgeMs?: number): GpsResult | null {
@@ -50,20 +50,44 @@ export function getLastKnownGps(maxAgeMs?: number): GpsResult | null {
 
 function requestPosition(options: PositionOptions): Promise<GpsResult> {
   return new Promise((resolve, reject) => {
-    navigator.geolocation.getCurrentPosition(
-      (position) => {
-        const res: GpsResult = {
-          lat: position.coords.latitude,
-          lng: position.coords.longitude,
-          accuracy: Math.round(position.coords.accuracy),
-          timestamp: position.timestamp || Date.now(),
-        };
-        saveLastKnownGps(res);
-        resolve(res);
-      },
-      (error) => reject(error),
-      options
-    );
+    let settled = false;
+    const hardTimeoutMs = Math.max(2000, Number(options.timeout || 10_000) + 1200);
+    const hardTimer = window.setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      reject({ code: 3, message: '위치 정보 요청 시간이 초과되었습니다.' });
+    }, hardTimeoutMs);
+
+    try {
+      navigator.geolocation.getCurrentPosition(
+        (position) => {
+          if (settled) return;
+          settled = true;
+          window.clearTimeout(hardTimer);
+          const res: GpsResult = {
+            lat: position.coords.latitude,
+            lng: position.coords.longitude,
+            accuracy: Math.round(position.coords.accuracy),
+            timestamp: position.timestamp || Date.now(),
+          };
+          saveLastKnownGps(res);
+          resolve(res);
+        },
+        (error) => {
+          if (settled) return;
+          settled = true;
+          window.clearTimeout(hardTimer);
+          reject(error);
+        },
+        options
+      );
+    } catch (err) {
+      if (!settled) {
+        settled = true;
+        window.clearTimeout(hardTimer);
+        reject(err);
+      }
+    }
   });
 }
 

@@ -1,4 +1,4 @@
-import { AutoDiarySettings } from '../context/AuthContext';
+import type { AutoDiarySettings } from '../context/AuthContext';
 
 const AUTO_DIARY_EXEC_LOCK_KEY = 'hills_auto_diary_exec_lock_v1';
 const TAB_INSTANCE_ID = `tab-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -266,10 +266,47 @@ export function createAutoDiaryWorker(onDue: () => void): AutoDiaryWorkerControl
   return { schedule, stop, dispose };
 }
 
+async function getActiveSwRegistration(
+  timeoutMs: number = 1500
+): Promise<ServiceWorkerRegistration | null> {
+  if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) {
+    return null;
+  }
+  try {
+    const existing = await navigator.serviceWorker.getRegistration();
+    if (existing?.active) return existing;
+    if (!existing && !navigator.serviceWorker.controller) {
+      return null;
+    }
+    const readyOrTimeout = await Promise.race<ServiceWorkerRegistration | null>([
+      navigator.serviceWorker.ready.catch(() => null),
+      new Promise<null>((resolve) => {
+        window.setTimeout(() => resolve(null), timeoutMs);
+      }),
+    ]);
+    return readyOrTimeout;
+  } catch {
+    return null;
+  }
+}
+
+export async function syncAutoDiaryScheduleToSw(settings: AutoDiarySettings): Promise<void> {
+  try {
+    const reg = await getActiveSwRegistration();
+    if (reg?.active) {
+      reg.active.postMessage({
+        type: 'AUTO_DIARY_SCHEDULE_SYNC',
+        settings,
+      });
+    }
+  } catch {}
+}
+
 export async function registerAutoDiaryBackgroundSync(): Promise<void> {
   if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
   try {
-    const reg = await navigator.serviceWorker.ready;
+    const reg = await getActiveSwRegistration();
+    if (!reg) return;
     const periodicSync = (reg as any)?.periodicSync;
     if (periodicSync && typeof periodicSync.register === 'function') {
       await periodicSync.register('hills-auto-diary-check', { minInterval: 60_000 }).catch(() => {});
@@ -285,18 +322,233 @@ export async function notifyAutoDiarySavedInBackground(title: string, body: stri
   if (typeof window === 'undefined' || typeof Notification === 'undefined') return;
   if (Notification.permission !== 'granted') return;
   try {
-    if ('serviceWorker' in navigator) {
-      const reg = await navigator.serviceWorker.ready;
-      if (reg?.active) {
-        reg.active.postMessage({
-          type: 'AUTO_DIARY_NOTIFY',
-          title,
-          body,
-        });
+    const reg = await getActiveSwRegistration();
+    if (reg?.active) {
+      reg.active.postMessage({
+        type: 'AUTO_DIARY_NOTIFY',
+        title,
+        body,
+      });
+      return;
+    }
+    const iconUrl = `${import.meta.env.BASE_URL || '/'}icon.png`;
+    new Notification(title, { body, icon: iconUrl, tag: 'hills-auto-diary-saved' });
+  } catch {}
+}
+
+export interface BackgroundKeepAliveStatus {
+  active: boolean;
+  blockedByAutoplay: boolean;
+}
+
+export interface BackgroundKeepAliveController {
+  start: () => Promise<void>;
+  stop: () => void;
+  unlockFromGesture: () => void;
+}
+
+function createSilentWavBlobUrl(): string | null {
+  if (typeof Blob === 'undefined' || typeof URL === 'undefined') return null;
+  try {
+    const sampleRate = 8000;
+    const numSamples = sampleRate; // 1 second mono 8-bit PCM
+    const buffer = new ArrayBuffer(44 + numSamples);
+    const view = new DataView(buffer);
+
+    const writeAscii = (offset: number, str: string) => {
+      for (let i = 0; i < str.length; i++) {
+        view.setUint8(offset + i, str.charCodeAt(i));
+      }
+    };
+
+    writeAscii(0, 'RIFF');
+    view.setUint32(4, 36 + numSamples, true);
+    writeAscii(8, 'WAVE');
+    writeAscii(12, 'fmt ');
+    view.setUint32(16, 16, true); // PCM chunk size
+    view.setUint16(20, 1, true); // AudioFormat = PCM
+    view.setUint16(22, 1, true); // NumChannels = 1
+    view.setUint32(24, sampleRate, true);
+    view.setUint32(28, sampleRate, true); // ByteRate = SampleRate * 1 * 1
+    view.setUint16(32, 1, true); // BlockAlign
+    view.setUint16(34, 8, true); // BitsPerSample
+    writeAscii(36, 'data');
+    view.setUint32(40, numSamples, true);
+
+    // 8-bit unsigned PCM silence = 0x80
+    const pcmBytes = new Uint8Array(buffer, 44);
+    pcmBytes.fill(0x80);
+
+    const blob = new Blob([buffer], { type: 'audio/wav' });
+    return URL.createObjectURL(blob);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Keeps the browser tab / PWA alive in the background across app switches and screen-off states
+ * using an active silent audio loop paired with a held Web Lock.
+ */
+export function createBackgroundKeepAlive(
+  onStatusChange?: (status: BackgroundKeepAliveStatus) => void
+): BackgroundKeepAliveController {
+  let disposed = false;
+  let started = false;
+  let audioEl: HTMLAudioElement | null = null;
+  let blobUrl: string | null = null;
+  let lockReleaseResolve: (() => void) | null = null;
+  let gestureListenersAttached = false;
+  let retryTimer: number | null = null;
+
+  const notify = (active: boolean, blockedByAutoplay: boolean) => {
+    if (disposed && active) return;
+    onStatusChange?.({ active, blockedByAutoplay });
+  };
+
+  const detachGestureListeners = () => {
+    if (!gestureListenersAttached || typeof window === 'undefined') return;
+    gestureListenersAttached = false;
+    window.removeEventListener('pointerdown', handleGestureUnlock, true);
+    window.removeEventListener('keydown', handleGestureUnlock, true);
+    window.removeEventListener('touchstart', handleGestureUnlock, true);
+  };
+
+  const tryPlay = async (): Promise<void> => {
+    if (disposed || !started || !audioEl) return;
+    try {
+      await audioEl.play();
+      if (disposed || !started) return;
+      detachGestureListeners();
+      notify(true, false);
+    } catch (err: any) {
+      if (disposed || !started) return;
+      const name = String(err?.name || '');
+      const isAutoplayBlocked =
+        name === 'NotAllowedError' || String(err?.message || '').toLowerCase().includes('user didn');
+      if (isAutoplayBlocked) {
+        attachGestureListeners();
+      }
+      notify(false, isAutoplayBlocked);
+    }
+  };
+
+  function handleGestureUnlock() {
+    if (disposed || !started) {
+      detachGestureListeners();
+      return;
+    }
+    tryPlay().catch(() => {});
+  }
+
+  const attachGestureListeners = () => {
+    if (gestureListenersAttached || typeof window === 'undefined') return;
+    gestureListenersAttached = true;
+    window.addEventListener('pointerdown', handleGestureUnlock, { capture: true, passive: true });
+    window.addEventListener('keydown', handleGestureUnlock, { capture: true, passive: true });
+    window.addEventListener('touchstart', handleGestureUnlock, { capture: true, passive: true });
+  };
+
+  const handlePause = () => {
+    if (disposed || !started || !audioEl) return;
+    if (audioEl.paused) {
+      notify(false, false);
+      if (retryTimer !== null) {
+        window.clearTimeout(retryTimer);
+      }
+      retryTimer = window.setTimeout(() => {
+        retryTimer = null;
+        if (!disposed && started && audioEl?.paused) {
+          tryPlay().catch(() => {});
+        }
+      }, 1500);
+    }
+  };
+
+  const acquireWebLock = () => {
+    if (lockReleaseResolve || typeof navigator === 'undefined') return;
+    const locksApi = (navigator as any)?.locks;
+    if (!locksApi || typeof locksApi.request !== 'function') return;
+    try {
+      locksApi
+        .request('hills_auto_diary_bg_keepalive', { mode: 'exclusive', ifAvailable: true }, (lock: any) => {
+          if (!lock || disposed || !started) {
+            return Promise.resolve();
+          }
+          return new Promise<void>((resolve) => {
+            if (disposed || !started) {
+              resolve();
+              return;
+            }
+            lockReleaseResolve = resolve;
+          });
+        })
+        .catch(() => {});
+    } catch {}
+  };
+
+  const start = async (): Promise<void> => {
+    if (disposed || started || typeof window === 'undefined') return;
+    started = true;
+    acquireWebLock();
+
+    if (typeof Audio !== 'undefined') {
+      blobUrl = createSilentWavBlobUrl();
+      if (blobUrl) {
+        const audio = new Audio(blobUrl);
+        audio.loop = true;
+        audio.preload = 'auto';
+        audio.volume = 0.01; // Non-zero & unmuted so OS scheduler exempts tab from background throttling
+        audio.setAttribute('playsinline', 'true');
+        audio.addEventListener('pause', handlePause);
+        audioEl = audio;
+        await tryPlay();
         return;
       }
     }
-    new Notification(title, { body, icon: '/icon.png', tag: 'hills-auto-diary-saved' });
-  } catch {}
+
+    // Fallback when Audio is unavailable: Web Lock alone still runs
+    notify(Boolean(lockReleaseResolve), false);
+  };
+
+  const unlockFromGesture = () => {
+    if (!disposed && started && audioEl?.paused) {
+      tryPlay().catch(() => {});
+    }
+  };
+
+  const stop = () => {
+    disposed = true;
+    started = false;
+    detachGestureListeners();
+    if (retryTimer !== null && typeof window !== 'undefined') {
+      window.clearTimeout(retryTimer);
+      retryTimer = null;
+    }
+    if (audioEl) {
+      try {
+        audioEl.removeEventListener('pause', handlePause);
+        audioEl.pause();
+        audioEl.removeAttribute('src');
+        audioEl.load();
+      } catch {}
+      audioEl = null;
+    }
+    if (blobUrl) {
+      try {
+        URL.revokeObjectURL(blobUrl);
+      } catch {}
+      blobUrl = null;
+    }
+    if (lockReleaseResolve) {
+      try {
+        lockReleaseResolve();
+      } catch {}
+      lockReleaseResolve = null;
+    }
+    onStatusChange?.({ active: false, blockedByAutoplay: false });
+  };
+
+  return { start, stop, unlockFromGesture };
 }
 

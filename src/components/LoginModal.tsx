@@ -429,6 +429,43 @@ export const LoginModal: React.FC = () => {
                 </div>
               </>
             )}
+
+            <div className="flex items-center justify-between gap-3 pt-2 border-t border-stone-200/80">
+              <div className="min-w-0">
+                <div className={`text-[11px] font-bold ${activeEnabled ? 'text-stone-700' : 'text-stone-400'}`}>
+                  {t('menuAutoKeepAliveLabel')}
+                </div>
+                <p className="text-[10px] text-stone-500 leading-snug mt-0.5">
+                  {t('loginAutoKeepAliveDesc')}
+                </p>
+              </div>
+              <button
+                id="btn-toggle-auto-diary-bg-keepalive"
+                type="button"
+                role="switch"
+                aria-checked={autoDiarySettings.backgroundKeepAlive !== false}
+                disabled={!activeEnabled}
+                onClick={() => {
+                  updateAutoDiarySettings({
+                    backgroundKeepAlive: autoDiarySettings.backgroundKeepAlive === false,
+                  });
+                  flashAutoSaved();
+                }}
+                className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                  !activeEnabled
+                    ? 'bg-stone-300 cursor-not-allowed opacity-60'
+                    : autoDiarySettings.backgroundKeepAlive !== false
+                      ? 'bg-sky-600 cursor-pointer'
+                      : 'bg-stone-300 cursor-pointer'
+                }`}
+              >
+                <span
+                  className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform ${
+                    autoDiarySettings.backgroundKeepAlive !== false ? 'translate-x-4.5' : 'translate-x-1'
+                  }`}
+                />
+              </button>
+            </div>
           </div>
 
           {isUnlocked && (

@@ -43,9 +43,12 @@ function resolveAppBuildMeta(command: 'build' | 'serve'): {
 
 export default defineConfig(({ command }) => {
   const { appVersion, buildTime, buildId, isProdBuild } = resolveAppBuildMeta(command);
+  const isGhPages =
+    process.env.GITHUB_ACTIONS === 'true' || process.env.VITE_BASE_PATH === '/hillsblog/';
+  const appBase = isGhPages ? '/hillsblog/' : '/';
 
   return {
-    base: '/hillsblog/',
+    base: appBase,
     define: {
       __APP_VERSION__: JSON.stringify(appVersion),
       __APP_BUILD_TIME__: JSON.stringify(buildTime),
@@ -58,30 +61,30 @@ export default defineConfig(({ command }) => {
       VitePWA({
         registerType: 'autoUpdate',
         manifest: {
-          id: '/',
+          id: appBase,
           name: "Hill's Blog",
           short_name: "HillsBlog",
           description: "실시간 위치와 사진을 연동하여 자전거 여행 기록과 라이딩 코스를 오프라인에서도 기록하는 블로그",
           theme_color: "#1c1917",
           background_color: "#1c1917",
           display: "standalone",
-          start_url: "/",
-          scope: "/",
+          start_url: appBase,
+          scope: appBase,
           icons: [
             {
-              src: "/pwa-192x192.png",
+              src: `${appBase}pwa-192x192.png`,
               sizes: "192x192",
               type: "image/png",
               purpose: "any",
             },
             {
-              src: "/pwa-512x512.png",
+              src: `${appBase}pwa-512x512.png`,
               sizes: "512x512",
               type: "image/png",
               purpose: "any",
             },
             {
-              src: "/pwa-maskable-512x512.png",
+              src: `${appBase}pwa-maskable-512x512.png`,
               sizes: "512x512",
               type: "image/png",
               purpose: "maskable",
@@ -96,7 +99,7 @@ export default defineConfig(({ command }) => {
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           globIgnores: ['**/assets/aistudio/**', '**/pwa-*.png'],
-          navigateFallback: '/index.html',
+          navigateFallback: `${appBase}index.html`,
           navigateFallbackDenylist: [/^\/api\//, /^\/__\//],
           ignoreURLParametersMatching: [/.*/],
           runtimeCaching: [
