@@ -157,6 +157,13 @@ export default function App() {
   const lastAutoSyncAtRef = useRef<number>(0);
 
   useEffect(() => {
+    (window as any).__HILLS_BOOTED__ = true;
+    try {
+      sessionStorage.removeItem('hills_boot_auto_recover');
+    } catch {}
+  }, []);
+
+  useEffect(() => {
     if (toastMessage?.type !== 'info') return;
     const msgText = toastMessage.text;
     const guardTimer = window.setTimeout(() => {

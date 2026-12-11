@@ -49,6 +49,15 @@ export default defineConfig(({ command }) => {
 
   return {
     base: appBase,
+    build: {
+      target: ['es2020', 'safari14'],
+      cssTarget: 'safari14',
+    },
+    optimizeDeps: {
+      esbuildOptions: {
+        target: 'safari14',
+      },
+    },
     define: {
       __APP_VERSION__: JSON.stringify(appVersion),
       __APP_BUILD_TIME__: JSON.stringify(buildTime),
@@ -97,12 +106,30 @@ export default defineConfig(({ command }) => {
           clientsClaim: true,
           skipWaiting: true,
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+          globPatterns: ['**/*.{js,css,ico,png,svg,woff,woff2}'],
           globIgnores: ['**/assets/aistudio/**', '**/pwa-*.png'],
-          navigateFallback: `${appBase}index.html`,
-          navigateFallbackDenylist: [/^\/api\//, /^\/__\//],
+          navigateFallback: undefined,
           ignoreURLParametersMatching: [/.*/],
           runtimeCaching: [
+            {
+              urlPattern: ({ request, sameOrigin, url }) =>
+                sameOrigin &&
+                request.mode === 'navigate' &&
+                !url.pathname.startsWith('/api/') &&
+                !url.pathname.startsWith('/__/'),
+              handler: 'NetworkFirst',
+              options: {
+                cacheName: 'html-nav-cache-v1',
+                networkTimeoutSeconds: 4,
+                expiration: {
+                  maxEntries: 8,
+                  maxAgeSeconds: 60 * 60 * 24 * 7,
+                },
+                cacheableResponse: {
+                  statuses: [200],
+                },
+              },
+            },
             {
               urlPattern: ({ sameOrigin, url }) =>
                 sameOrigin &&

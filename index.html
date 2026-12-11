@@ -20,11 +20,53 @@
     <link rel="preconnect" href="https://securetoken.googleapis.com" crossorigin />
     <link rel="icon" type="image/png" href="/icon.png" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <style>
+      html, body {
+        margin: 0;
+        padding: 0;
+        background-color: #f5f5f4;
+        color: #1c1917;
+      }
+      html.dark, html.dark body {
+        background-color: #0c0a09;
+        color: #f5f5f4;
+      }
+      #hills-boot-splash {
+        min-height: 100vh;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+        text-align: center;
+        box-sizing: border-box;
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        background-color: #f5f5f4;
+        color: #1c1917;
+      }
+      html.dark #hills-boot-splash {
+        background-color: #0c0a09;
+        color: #f5f5f4;
+      }
+      @keyframes hillsSpin {
+        to { transform: rotate(360deg); }
+      }
+      .hills-boot-spinner {
+        width: 24px;
+        height: 24px;
+        margin-top: 14px;
+        border-radius: 9999px;
+        border: 2.5px solid rgba(217, 119, 6, 0.25);
+        border-top-color: #d97706;
+        animation: hillsSpin 0.85s linear infinite;
+      }
+    </style>
     <script>
       (function () {
+        var isDark = false;
         try {
           var saved = localStorage.getItem('hills_blog_theme_mode');
-          var isDark =
+          isDark =
             saved === 'dark' ||
             (saved !== 'light' &&
               window.matchMedia &&
@@ -32,18 +74,195 @@
           if (isDark) {
             document.documentElement.classList.add('dark');
             document.documentElement.style.colorScheme = 'dark';
+            document.documentElement.style.backgroundColor = '#0c0a09';
+            document.documentElement.style.color = '#f5f5f4';
             var meta = document.querySelector('meta[name="theme-color"]');
             if (meta) meta.setAttribute('content', '#0c0a09');
           } else {
             document.documentElement.classList.remove('dark');
             document.documentElement.style.colorScheme = 'light';
+            document.documentElement.style.backgroundColor = '#f5f5f4';
+            document.documentElement.style.color = '#1c1917';
           }
         } catch (e) {}
+
+        window.__HILLS_BOOTED__ = false;
+        window.__HILLS_BOOT_ERRORS__ = [];
+        var recoveryRendered = false;
+
+        function resetCacheAndReload() {
+          var finishReload = function () {
+            try {
+              var cleanUrl = window.location.href.split('#')[0].replace(/([?&])__boot_refresh=\d+/g, '').replace(/[?&]$/, '');
+              var sep = cleanUrl.indexOf('?') >= 0 ? '&' : '?';
+              window.location.replace(cleanUrl + sep + '__boot_refresh=' + Date.now());
+            } catch (err) {
+              window.location.reload();
+            }
+          };
+
+          try {
+            var tasks = [];
+            if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator && navigator.serviceWorker.getRegistrations) {
+              tasks.push(
+                navigator.serviceWorker.getRegistrations().then(function (regs) {
+                  return Promise.all(regs.map(function (r) { return r.unregister().catch(function () { return false; }); }));
+                }).catch(function () {})
+              );
+            }
+            if (typeof window !== 'undefined' && 'caches' in window && window.caches.keys) {
+              tasks.push(
+                window.caches.keys().then(function (keys) {
+                  return Promise.all(keys.map(function (k) { return window.caches.delete(k).catch(function () { return false; }); }));
+                }).catch(function () {})
+              );
+            }
+            if (tasks.length > 0 && typeof Promise !== 'undefined') {
+              Promise.race([
+                Promise.all(tasks),
+                new Promise(function (resolve) { setTimeout(resolve, 1800); })
+              ]).then(finishReload, finishReload);
+              return;
+            }
+          } catch (e) {}
+          finishReload();
+        }
+
+        window.__HILLS_RESET_CACHE_RELOAD__ = resetCacheAndReload;
+
+        function escapeHtml(str) {
+          return String(str || '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
+        }
+
+        function renderBootFallback(reasonText) {
+          if (window.__HILLS_BOOTED__ || recoveryRendered) return;
+          var root = document.getElementById('root');
+          if (!root) return;
+          recoveryRendered = true;
+
+          var bg = isDark ? '#0c0a09' : '#f5f5f4';
+          var cardBg = isDark ? '#1c1917' : '#ffffff';
+          var border = isDark ? '#292524' : '#e7e5e4';
+          var textPrimary = isDark ? '#f5f5f4' : '#1c1917';
+          var textMuted = isDark ? '#a8a29e' : '#57534e';
+          var btnSecondaryBg = isDark ? '#292524' : '#e7e5e4';
+          var btnSecondaryText = isDark ? '#e7e5e4' : '#292524';
+          var netState = (typeof navigator !== 'undefined' && navigator.onLine === false) ? '오프라인' : '온라인';
+          var detail = reasonText || (window.__HILLS_BOOT_ERRORS__ && window.__HILLS_BOOT_ERRORS__[0]) || '화면 스크립트를 불러오지 못했습니다.';
+
+          root.innerHTML =
+            '<div style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;background:' + bg + ';color:' + textPrimary + ';font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,sans-serif;box-sizing:border-box;">' +
+              '<div style="width:100%;max-width:360px;background:' + cardBg + ';border:1px solid ' + border + ';border-radius:16px;padding:20px;box-shadow:0 12px 32px rgba(0,0,0,0.22);text-align:center;">' +
+                '<div style="font-size:16px;font-weight:700;margin-bottom:8px;">앱 화면을 시작하지 못했습니다</div>' +
+                '<div style="font-size:12px;line-height:1.5;color:' + textMuted + ';word-break:break-word;margin-bottom:10px;">' + escapeHtml(detail) + '</div>' +
+                '<div style="font-size:11px;color:' + textMuted + ';opacity:0.8;margin-bottom:16px;">연결 상태: ' + escapeHtml(netState) + ' · ' + escapeHtml(window.location.hostname || '') + '</div>' +
+                '<div style="display:flex;flex-direction:column;gap:8px;">' +
+                  '<button type="button" id="hills-boot-retry-btn" style="width:100%;padding:10px 14px;border:none;border-radius:12px;background:#d97706;color:#ffffff;font-size:13px;font-weight:700;cursor:pointer;">다시 불러오기</button>' +
+                  '<button type="button" id="hills-boot-reset-btn" style="width:100%;padding:10px 14px;border:none;border-radius:12px;background:' + btnSecondaryBg + ';color:' + btnSecondaryText + ';font-size:12px;font-weight:600;cursor:pointer;">캐시·서비스워커 초기화 후 재실행 (일기 유지)</button>' +
+                '</div>' +
+              '</div>' +
+            '</div>';
+
+          var retryBtn = document.getElementById('hills-boot-retry-btn');
+          if (retryBtn) {
+            retryBtn.onclick = function () {
+              try {
+                var cleanUrl = window.location.href.split('#')[0].replace(/([?&])__boot_refresh=\d+/g, '').replace(/[?&]$/, '');
+                var sep = cleanUrl.indexOf('?') >= 0 ? '&' : '?';
+                window.location.replace(cleanUrl + sep + '__boot_refresh=' + Date.now());
+              } catch (e) {
+                window.location.reload();
+              }
+            };
+          }
+          var resetBtn = document.getElementById('hills-boot-reset-btn');
+          if (resetBtn) {
+            resetBtn.onclick = function () {
+              try { sessionStorage.removeItem('hills_boot_auto_recover'); } catch (e) {}
+              resetCacheAndReload();
+            };
+          }
+        }
+
+        function handleBootFailure(msg, isScriptLoadFailure) {
+          if (window.__HILLS_BOOTED__) return;
+          if (msg && window.__HILLS_BOOT_ERRORS__.length < 5) {
+            window.__HILLS_BOOT_ERRORS__.push(msg);
+          }
+          if (isScriptLoadFailure) {
+            try {
+              if (sessionStorage.getItem('hills_boot_auto_recover') !== '1') {
+                sessionStorage.setItem('hills_boot_auto_recover', '1');
+                resetCacheAndReload();
+                return;
+              }
+            } catch (e) {}
+          }
+          if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', function () {
+              renderBootFallback(msg);
+            });
+          } else {
+            renderBootFallback(msg);
+          }
+        }
+
+        window.addEventListener('error', function (event) {
+          if (window.__HILLS_BOOTED__) return;
+          var target = event && event.target;
+          if (target && target !== window && target.tagName) {
+            if (target.tagName === 'SCRIPT') {
+              var src = target.src || target.getAttribute('src') || 'module';
+              handleBootFailure('스크립트 로드 실패: ' + src, true);
+            }
+            return;
+          }
+          var errMsg = (event && event.message) || '초기 실행 오류가 발생했습니다.';
+          handleBootFailure(errMsg, false);
+        }, true);
+
+        window.addEventListener('unhandledrejection', function (event) {
+          if (window.__HILLS_BOOTED__) return;
+          var reason = event && event.reason;
+          var msg = (reason && (reason.message || String(reason))) || '초기 비동기 오류가 발생했습니다.';
+          handleBootFailure(msg, false);
+        });
+
+        setTimeout(function () {
+          if (!window.__HILLS_BOOTED__) {
+            renderBootFallback(
+              (window.__HILLS_BOOT_ERRORS__ && window.__HILLS_BOOT_ERRORS__[0]) ||
+              '모듈 로딩 시간이 초과되었습니다. 네트워크 또는 브라우저 캐시를 확인해 주세요.'
+            );
+          }
+        }, 6000);
       })();
     </script>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div id="hills-boot-splash">
+        <img src="/icon.png" alt="Hill's Blog" width="56" height="56" onerror="this.style.display='none'" style="width:56px;height:56px;border-radius:14px;margin-bottom:14px;box-shadow:0 6px 20px rgba(0,0,0,0.22);" />
+        <div style="font-size:15px;font-weight:700;margin-bottom:6px;">Hill's Blog</div>
+        <div style="font-size:12px;opacity:0.75;">앱을 불러오는 중입니다...</div>
+        <div class="hills-boot-spinner" aria-hidden="true"></div>
+      </div>
+    </div>
+    <script nomodule>
+      (function () {
+        var root = document.getElementById('root');
+        if (root) {
+          root.innerHTML = '<div style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;text-align:center;font-family:sans-serif;"><div><div style="font-size:16px;font-weight:700;margin-bottom:8px;">브라우저 업데이트가 필요합니다</div><div style="font-size:13px;opacity:0.8;">이 브라우저는 최신 웹 모듈 실행을 지원하지 않습니다. Safari 또는 iOS 버전을 확인해 주세요.</div></div></div>';
+        }
+      })();
+    </script>
+    <noscript>
+      <div style="padding:24px;text-align:center;font-family:sans-serif;">JavaScript를 활성화해야 Hill's Blog를 실행할 수 있습니다.</div>
+    </noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

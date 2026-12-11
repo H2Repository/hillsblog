@@ -43,6 +43,8 @@ export const applyThemeToDocument = (resolved: ResolvedTheme) => {
   const root = document.documentElement;
   root.classList.toggle('dark', resolved === 'dark');
   root.style.colorScheme = resolved;
+  root.style.backgroundColor = '';
+  root.style.color = '';
   const themeMeta = document.querySelector('meta[name="theme-color"]');
   if (themeMeta) {
     themeMeta.setAttribute('content', resolved === 'dark' ? '#0c0a09' : '#1c1917');

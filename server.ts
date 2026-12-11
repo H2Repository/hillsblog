@@ -867,6 +867,60 @@ async function startServer() {
       !hasBuiltDist);
 
   if (isDevServer) {
+    const devNoStore = (res: express.Response) => {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
+    };
+
+    app.get(['/sw.js', '/hillsblog/sw.js'], (_req, res) => {
+      devNoStore(res);
+      res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+      res.send(`
+self.addEventListener('install', function () { self.skipWaiting(); });
+self.addEventListener('activate', function (event) {
+  event.waitUntil((async function () {
+    try {
+      var keys = await caches.keys();
+      await Promise.all(keys.map(function (k) { return caches.delete(k); }));
+    } catch (e) {}
+    try {
+      await self.registration.unregister();
+    } catch (e) {}
+  })());
+});
+      `.trim());
+    });
+
+    app.get(['/manifest.webmanifest', '/hillsblog/manifest.webmanifest'], (_req, res) => {
+      devNoStore(res);
+      res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+      res.json({
+        name: "Hill's Blog",
+        short_name: 'HillsBlog',
+        description: '실시간 위치와 사진을 연동하여 자전거 여행 기록과 라이딩 코스를 오프라인에서도 기록하는 블로그',
+        start_url: '/',
+        display: 'standalone',
+        background_color: '#1c1917',
+        theme_color: '#1c1917',
+        lang: 'en',
+        scope: '/',
+        id: '/',
+        icons: [
+          { src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+          { src: '/pwa-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+          { src: '/pwa-maskable-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+        ],
+      });
+    });
+
+    app.use((req, res, next) => {
+      if (req.method === 'GET' && (req.path === '/' || req.path === '/index.html')) {
+        devNoStore(res);
+      }
+      next();
+    });
+
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       base: '/',
@@ -899,13 +953,42 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    app.use('/hillsblog', express.static(distDir));
-    app.use(express.static(distDir));
+    const setNoStoreHeaders = (res: express.Response) => {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
+    };
+    const staticOptions = {
+      setHeaders: (res: express.Response, filePath: string) => {
+        const base = path.basename(filePath).toLowerCase();
+        if (
+          base === 'index.html' ||
+          base === 'sw.js' ||
+          base === 'sw-auto-diary.js' ||
+          base === 'manifest.webmanifest' ||
+          base.startsWith('workbox-')
+        ) {
+          setNoStoreHeaders(res);
+        }
+      },
+    };
+    app.use('/hillsblog', express.static(distDir, staticOptions));
+    app.use(express.static(distDir, staticOptions));
     app.get('*', (req, res) => {
-      if (req.path.startsWith('/api/')) {
+      const reqPath = req.path || '';
+      if (reqPath.startsWith('/api/')) {
         res.status(404).json({ error: 'Not Found' });
         return;
       }
+      if (
+        reqPath.startsWith('/assets/') ||
+        reqPath.startsWith('/hillsblog/assets/') ||
+        /\.(?:js|mjs|cjs|css|map|json|png|jpe?g|gif|webp|svg|ico|woff2?|ttf|eot|webmanifest)$/i.test(reqPath)
+      ) {
+        res.status(404).type('text/plain').send('Not Found');
+        return;
+      }
+      setNoStoreHeaders(res);
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }
