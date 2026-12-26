@@ -345,6 +345,17 @@ export interface BackgroundKeepAliveController {
   start: () => Promise<void>;
   stop: () => void;
   unlockFromGesture: () => void;
+  setSuspended: (suspended: boolean) => void;
+}
+
+function setAmbientAudioSession(): void {
+  if (typeof navigator === 'undefined') return;
+  try {
+    const audioSession = (navigator as any).audioSession;
+    if (audioSession && 'type' in audioSession && audioSession.type !== 'ambient') {
+      audioSession.type = 'ambient';
+    }
+  } catch {}
 }
 
 function createSilentWavBlobUrl(): string | null {
@@ -388,18 +399,18 @@ function createSilentWavBlobUrl(): string | null {
 
 /**
  * Keeps the browser tab / PWA alive in the background across app switches and screen-off states
- * using an active silent audio loop paired with a held Web Lock.
+ * using an active silent audio loop paired with a held Web Lock, while respecting external music apps.
  */
 export function createBackgroundKeepAlive(
   onStatusChange?: (status: BackgroundKeepAliveStatus) => void
 ): BackgroundKeepAliveController {
   let disposed = false;
   let started = false;
+  let suspended = false;
   let audioEl: HTMLAudioElement | null = null;
   let blobUrl: string | null = null;
   let lockReleaseResolve: (() => void) | null = null;
   let gestureListenersAttached = false;
-  let retryTimer: number | null = null;
 
   const notify = (active: boolean, blockedByAutoplay: boolean) => {
     if (disposed && active) return;
@@ -415,14 +426,23 @@ export function createBackgroundKeepAlive(
   };
 
   const tryPlay = async (): Promise<void> => {
-    if (disposed || !started || !audioEl) return;
+    if (disposed || !started || suspended || !audioEl) return;
     try {
+      // Request ambient mixing on supported browsers (iOS Safari 16.4+) so external music does not pause.
+      setAmbientAudioSession();
       await audioEl.play();
-      if (disposed || !started) return;
+      if (disposed || !started || suspended) {
+        if (suspended && audioEl && !audioEl.paused) {
+          try {
+            audioEl.pause();
+          } catch {}
+        }
+        return;
+      }
       detachGestureListeners();
       notify(true, false);
     } catch (err: any) {
-      if (disposed || !started) return;
+      if (disposed || !started || suspended) return;
       const name = String(err?.name || '');
       const isAutoplayBlocked =
         name === 'NotAllowedError' || String(err?.message || '').toLowerCase().includes('user didn');
@@ -433,11 +453,18 @@ export function createBackgroundKeepAlive(
     }
   };
 
-  function handleGestureUnlock() {
+  function handleGestureUnlock(event?: Event) {
     if (disposed || !started) {
       detachGestureListeners();
       return;
     }
+    if (suspended) return;
+
+    const target = event?.target as HTMLElement | null;
+    if (target?.closest?.('[data-skip-keepalive-unlock="true"], #diary-editor-modal')) {
+      return;
+    }
+
     tryPlay().catch(() => {});
   }
 
@@ -452,16 +479,9 @@ export function createBackgroundKeepAlive(
   const handlePause = () => {
     if (disposed || !started || !audioEl) return;
     if (audioEl.paused) {
+      // Do not aggressively retry play() on pause — if an external music app or OS paused
+      // our silent audio to preserve music playback, yield audio focus instead of fighting it.
       notify(false, false);
-      if (retryTimer !== null) {
-        window.clearTimeout(retryTimer);
-      }
-      retryTimer = window.setTimeout(() => {
-        retryTimer = null;
-        if (!disposed && started && audioEl?.paused) {
-          tryPlay().catch(() => {});
-        }
-      }, 1500);
     }
   };
 
@@ -491,6 +511,7 @@ export function createBackgroundKeepAlive(
     if (disposed || started || typeof window === 'undefined') return;
     started = true;
     acquireWebLock();
+    setAmbientAudioSession();
 
     if (typeof Audio !== 'undefined') {
       blobUrl = createSilentWavBlobUrl();
@@ -502,7 +523,9 @@ export function createBackgroundKeepAlive(
         audio.setAttribute('playsinline', 'true');
         audio.addEventListener('pause', handlePause);
         audioEl = audio;
-        await tryPlay();
+        if (!suspended) {
+          await tryPlay();
+        }
         return;
       }
     }
@@ -511,8 +534,23 @@ export function createBackgroundKeepAlive(
     notify(Boolean(lockReleaseResolve), false);
   };
 
+  const setSuspended = (nextSuspended: boolean) => {
+    if (disposed || suspended === nextSuspended) return;
+    suspended = nextSuspended;
+    if (suspended) {
+      if (audioEl && !audioEl.paused) {
+        try {
+          audioEl.pause();
+        } catch {}
+      }
+      notify(false, false);
+    } else if (started && audioEl?.paused) {
+      attachGestureListeners();
+    }
+  };
+
   const unlockFromGesture = () => {
-    if (!disposed && started && audioEl?.paused) {
+    if (!disposed && started && !suspended && audioEl?.paused) {
       tryPlay().catch(() => {});
     }
   };
@@ -520,11 +558,8 @@ export function createBackgroundKeepAlive(
   const stop = () => {
     disposed = true;
     started = false;
+    suspended = false;
     detachGestureListeners();
-    if (retryTimer !== null && typeof window !== 'undefined') {
-      window.clearTimeout(retryTimer);
-      retryTimer = null;
-    }
     if (audioEl) {
       try {
         audioEl.removeEventListener('pause', handlePause);
@@ -549,6 +584,6 @@ export function createBackgroundKeepAlive(
     onStatusChange?.({ active: false, blockedByAutoplay: false });
   };
 
-  return { start, stop, unlockFromGesture };
+  return { start, stop, unlockFromGesture, setSuspended };
 }
 

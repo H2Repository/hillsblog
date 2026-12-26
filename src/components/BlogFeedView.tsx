@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { DiaryEntry } from '../types';
+import { BlogCategoryRecord, BlogCategorySelection, DiaryEntry } from '../types';
 import { useLanguage } from '../context/LanguageContext';
 import { getLocalizedDiary } from '../utils/translationService';
 import { useTranslationVersion } from '../utils/translationService';
@@ -29,13 +29,21 @@ import {
   CloudOff,
   CheckCircle2,
   RefreshCw,
-  Footprints
+  Footprints,
+  FolderOpen,
+  FolderKanban,
+  BookOpen,
+  CalendarRange,
+  ExternalLink
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { getDiaryServerStatus, getLocalVisitCountMap, ServerDiaryMeta } from '../services/diaryCloudSql';
 import { sortDiariesChronological, useRoadDistances } from '../services/roadDistanceService';
 import { filterValidPhotos } from '../utils/storage';
 import { useDisplayImageUrl } from '../utils/imageDisplay';
+import { buildGoogleMapsUrl, hasValidCoordinates } from '../utils/geo';
+import { formatCategoryDateSlash, sanitizeConceptHtml } from '../utils/htmlSanitizer';
+import { getSelectedCategoryIds } from '../services/categoryCloudSql';
 
 const INITIAL_VISIBLE_COUNT = 4;
 const PAGE_SIZE = 4;
@@ -76,6 +84,13 @@ interface BlogFeedViewProps {
   onDeleteDiary: (diary: DiaryEntry) => void;
   onViewOnMap: (diary: DiaryEntry) => void;
   onOpenNewDiary: () => void;
+  kmlCount?: number;
+  onOpenKmlView?: () => void;
+  categories?: BlogCategoryRecord[];
+  categorySelection?: BlogCategorySelection;
+  onUpdateCategorySelection?: (next: BlogCategorySelection) => void;
+  onOpenCategoryModal?: () => void;
+  canManageCategories?: boolean;
 }
 
 export const BlogFeedView: React.FC<BlogFeedViewProps> = ({
@@ -93,6 +108,13 @@ export const BlogFeedView: React.FC<BlogFeedViewProps> = ({
   onDeleteDiary,
   onViewOnMap,
   onOpenNewDiary,
+  kmlCount = 0,
+  onOpenKmlView,
+  categories = [],
+  categorySelection,
+  onUpdateCategorySelection,
+  onOpenCategoryModal,
+  canManageCategories = false,
 }) => {
   const { t, language } = useLanguage();
   const { canEditLocal } = useAuth();
@@ -101,6 +123,32 @@ export const BlogFeedView: React.FC<BlogFeedViewProps> = ({
   const [selectedTag, setSelectedTag] = useState<string>('ALL');
   const [sortOrder, setSortOrder] = useState<'newest' | 'oldest'>('newest');
   const [failedPhotoKeys, setFailedPhotoKeys] = useState<Record<string, boolean>>({});
+  const [showConceptPanel, setShowConceptPanel] = useState(false);
+
+  const selectedCategoryIds = useMemo(
+    () => getSelectedCategoryIds(categorySelection),
+    [categorySelection]
+  );
+
+  const selectedCategories = useMemo(
+    () => categories.filter((c) => selectedCategoryIds.includes(c.id)),
+    [categories, selectedCategoryIds]
+  );
+
+  const selectedCategory = selectedCategories.length === 1 ? selectedCategories[0] : null;
+
+  const categoryByIdMap = useMemo(() => {
+    const map: Record<string, BlogCategoryRecord> = {};
+    categories.forEach((c) => {
+      map[c.id] = c;
+    });
+    return map;
+  }, [categories]);
+
+  const activeFilterMode = categorySelection?.filterMode || 'category';
+  const isCategoryFilterEmpty = Boolean(
+    activeFilterMode === 'category' && selectedCategories.length > 0
+  );
 
   const allLabel = t('filterAll');
   const translationVersion = useTranslationVersion();
@@ -176,7 +224,22 @@ export const BlogFeedView: React.FC<BlogFeedViewProps> = ({
         selectedTag === 'ALL' ||
         d.moodTags.includes(selectedTag);
 
-      return matchesSearch && matchesRegion && matchesTag;
+      let matchesCategoryFilter = true;
+      if (categorySelection) {
+        if (categorySelection.filterMode === 'category' && selectedCategoryIds.length > 0) {
+          matchesCategoryFilter = Boolean(d.categoryId && selectedCategoryIds.includes(d.categoryId));
+        } else if (categorySelection.filterMode === 'period') {
+          const entryDate = (d.date || '').slice(0, 10);
+          if (categorySelection.periodStart && entryDate < categorySelection.periodStart) {
+            matchesCategoryFilter = false;
+          }
+          if (categorySelection.periodEnd && entryDate > categorySelection.periodEnd) {
+            matchesCategoryFilter = false;
+          }
+        }
+      }
+
+      return matchesSearch && matchesRegion && matchesTag && matchesCategoryFilter;
     });
 
     return list.sort((a, b) => {
@@ -199,15 +262,15 @@ export const BlogFeedView: React.FC<BlogFeedViewProps> = ({
       const updatedB = b.updatedAt || 0;
       return sortOrder === 'newest' ? updatedB - updatedA : updatedA - updatedB;
     });
-  }, [localizedDiaries, searchQuery, selectedRegion, selectedTag, sortOrder]);
+  }, [localizedDiaries, searchQuery, selectedRegion, selectedTag, sortOrder, categorySelection, selectedCategoryIds]);
 
   // Visible diaries count (initially 2, increments by 2 on '더보기')
   const [visibleCount, setVisibleCount] = useState<number>(INITIAL_VISIBLE_COUNT);
 
-  // Reset pagination back to 2 whenever search query, region, tag, or sort order changes
+  // Reset pagination back to 2 whenever search query, region, tag, sort order, or category filter changes
   useEffect(() => {
     setVisibleCount(INITIAL_VISIBLE_COUNT);
-  }, [searchQuery, selectedRegion, selectedTag, sortOrder]);
+  }, [searchQuery, selectedRegion, selectedTag, sortOrder, categorySelection]);
 
   // Paginated slice of diaries to display
   const displayedDiaries = useMemo(() => {
@@ -225,6 +288,159 @@ export const BlogFeedView: React.FC<BlogFeedViewProps> = ({
 
   return (
     <div className="space-y-3">
+      {/* Blog Category Overview Bar */}
+      {(categories.length > 0 || onOpenCategoryModal) && (
+        <div className="bg-white dark:bg-stone-900 rounded-xl px-3 py-2.5 border border-stone-200/90 dark:border-stone-800 shadow-sm space-y-2 transition-colors">
+          {selectedCategories.length > 0 ||
+          (activeFilterMode === 'period' &&
+            (categorySelection?.periodStart || categorySelection?.periodEnd)) ? (
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0 flex-1">
+                  <span className="p-1.5 rounded-lg bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300 shrink-0">
+                    {activeFilterMode === 'period' ? (
+                      <CalendarRange className="w-4 h-4" />
+                    ) : (
+                      <BookOpen className="w-4 h-4" />
+                    )}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    {activeFilterMode === 'period' ? (
+                      <div className="text-xs sm:text-sm font-bold text-stone-900 dark:text-stone-100 truncate">
+                        기간 보기: {formatCategoryDateSlash(categorySelection?.periodStart) || '전체'} ~{' '}
+                        {formatCategoryDateSlash(categorySelection?.periodEnd) || '전체'}
+                      </div>
+                    ) : selectedCategory ? (
+                      <div className="flex flex-wrap items-baseline gap-1.5">
+                        <span className="text-xs font-mono font-bold text-amber-700 dark:text-amber-400">
+                          {formatCategoryDateSlash(selectedCategory.tripDate)}
+                        </span>
+                        <span className="text-xs sm:text-sm font-bold text-stone-900 dark:text-stone-100">
+                          {selectedCategory.title}
+                        </span>
+                        <span className="text-[10px] font-mono text-stone-500 dark:text-stone-400 bg-stone-100 dark:bg-stone-800 px-1.5 py-0.5 rounded">
+                          {selectedCategory.code}
+                        </span>
+                      </div>
+                    ) : (
+                      <div className="space-y-1">
+                        <div className="text-xs font-bold text-stone-900 dark:text-stone-100">
+                          {selectedCategories.length}개 분류 선택됨
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {selectedCategories.map((cat) => (
+                            <span
+                              key={cat.id}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 text-[10px] font-semibold text-stone-800 dark:text-stone-200"
+                            >
+                              <span className="font-mono font-bold text-amber-700 dark:text-amber-400">
+                                {formatCategoryDateSlash(cat.tripDate)}
+                              </span>
+                              <span>{cat.title}</span>
+                              <span className="font-mono text-[9px] text-stone-500 dark:text-stone-400">
+                                ({cat.code})
+                              </span>
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {selectedCategory && selectedCategory.conceptHtml && (
+                    <button
+                      type="button"
+                      onClick={() => setShowConceptPanel((prev) => !prev)}
+                      className="px-2.5 py-1 rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-200 text-[11px] font-bold hover:bg-amber-100 dark:hover:bg-amber-900/50 transition cursor-pointer"
+                    >
+                      {showConceptPanel ? '컨셉 접기' : '컨셉 보기'}
+                    </button>
+                  )}
+                  {onOpenCategoryModal && (
+                    <button
+                      type="button"
+                      onClick={onOpenCategoryModal}
+                      className="px-2.5 py-1 rounded-lg border border-stone-300 dark:border-stone-600 bg-stone-50 dark:bg-stone-800 text-stone-700 dark:text-stone-200 text-[11px] font-bold hover:bg-stone-100 dark:hover:bg-stone-700 transition cursor-pointer"
+                    >
+                      변경
+                    </button>
+                  )}
+                  {onUpdateCategorySelection && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowConceptPanel(false);
+                        onUpdateCategorySelection({
+                          selectedCategoryId: null,
+                          selectedCategoryIds: [],
+                          filterMode: 'category',
+                          periodStart: '',
+                          periodEnd: '',
+                        });
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-stone-900 dark:bg-stone-700 text-white text-[11px] font-bold hover:bg-stone-700 dark:hover:bg-stone-600 transition cursor-pointer"
+                    >
+                      전체 보기
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {selectedCategory && selectedCategory.conceptHtml && showConceptPanel && (
+                <div
+                  className="pt-2.5 mt-1 border-t border-stone-200 dark:border-stone-800 text-xs sm:text-sm text-stone-800 dark:text-stone-100 leading-relaxed [&_h2]:text-base [&_h2]:font-bold [&_h2]:mt-2 [&_h2]:mb-1 [&_h3]:text-sm [&_h3]:font-bold [&_p]:my-1 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_blockquote]:border-l-4 [&_blockquote]:border-amber-500 [&_blockquote]:pl-3 [&_a]:text-amber-700 dark:[&_a]:text-amber-400 [&_a]:underline [&_img]:max-w-full [&_img]:h-auto [&_img]:rounded-lg [&_img]:my-2"
+                  dangerouslySetInnerHTML={{
+                    __html: sanitizeConceptHtml(selectedCategory.conceptHtml),
+                  }}
+                />
+              )}
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 flex-1 min-w-0">
+                <span className="text-[11px] font-bold text-stone-500 dark:text-stone-400 flex items-center gap-1 shrink-0 mr-1">
+                  <FolderKanban className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                  <span>분류</span>
+                </span>
+                {categories.map((cat) => (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    onClick={() => {
+                      setShowConceptPanel(false);
+                      onUpdateCategorySelection?.({
+                        selectedCategoryId: cat.id,
+                        selectedCategoryIds: [cat.id],
+                        filterMode: 'category',
+                        periodStart: '',
+                        periodEnd: '',
+                      });
+                    }}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-stone-100 dark:bg-stone-800 hover:bg-amber-100 dark:hover:bg-amber-950/60 border border-stone-200 dark:border-stone-700 hover:border-amber-400 text-[11px] font-semibold text-stone-800 dark:text-stone-200 whitespace-nowrap transition cursor-pointer shrink-0"
+                  >
+                    <span className="font-mono font-bold text-amber-700 dark:text-amber-400">
+                      {formatCategoryDateSlash(cat.tripDate)}
+                    </span>
+                    <span>{cat.title}</span>
+                  </button>
+                ))}
+              </div>
+              {onOpenCategoryModal && (
+                <button
+                  type="button"
+                  onClick={onOpenCategoryModal}
+                  className="px-2.5 py-1 rounded-lg border border-stone-300 dark:border-stone-600 bg-stone-50 dark:bg-stone-800 hover:bg-stone-100 dark:hover:bg-stone-700 text-[11px] font-bold text-stone-700 dark:text-stone-200 shrink-0 cursor-pointer"
+                >
+                  {canManageCategories ? '분류 선택·등록' : '기간·분류 선택'}
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Blog Feed Search & Filter Bar */}
       <div className="bg-white dark:bg-stone-900 rounded-xl px-3 py-1.5 border border-stone-200/90 dark:border-stone-800 shadow-sm space-y-1.5 transition-colors">
         <div className="flex flex-col sm:flex-row items-center gap-2">
@@ -270,6 +486,8 @@ export const BlogFeedView: React.FC<BlogFeedViewProps> = ({
                 <ArrowUpNarrowWide className="w-3.5 h-3.5" />
               </button>
             </div>
+
+
 
             <span className="text-xs text-stone-500 dark:text-stone-400 whitespace-nowrap">
               {t('totalDiaries', { count: filteredDiaries.length })}
@@ -474,9 +692,18 @@ export const BlogFeedView: React.FC<BlogFeedViewProps> = ({
                     </p>
                   </div>
 
-                  {/* Tags */}
-                  {diary.moodTags.length > 0 && (
-                    <div className="flex flex-wrap gap-1">
+                  {/* Assigned Category Code & Tags */}
+                  {( (originalDiary.categoryId && categoryByIdMap[originalDiary.categoryId]) || diary.moodTags.length > 0 ) && (
+                    <div className="flex flex-wrap items-center gap-1">
+                      {originalDiary.categoryId && categoryByIdMap[originalDiary.categoryId] && (
+                        <span
+                          className="inline-flex items-center gap-1 text-[10px] font-mono font-bold px-2 py-0.5 rounded-md bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800/70"
+                          title={`${formatCategoryDateSlash(categoryByIdMap[originalDiary.categoryId].tripDate)} ${categoryByIdMap[originalDiary.categoryId].title}`}
+                        >
+                          <FolderKanban className="w-2.5 h-2.5 shrink-0" />
+                          <span>{categoryByIdMap[originalDiary.categoryId].code}</span>
+                        </span>
+                      )}
                       {diary.moodTags.slice(0, 4).map((tag) => (
                         <span
                           key={tag}
@@ -502,6 +729,22 @@ export const BlogFeedView: React.FC<BlogFeedViewProps> = ({
                         <MapPin className="w-3.5 h-3.5" />
                         <span>{t('cardViewOnMap')}</span>
                       </button>
+
+                      {hasValidCoordinates(diary.location?.lat, diary.location?.lng) && (
+                        <a
+                          href={buildGoogleMapsUrl(diary.location.lat, diary.location.lng, {
+                            usePin: true,
+                          })}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={(e) => e.stopPropagation()}
+                          className="text-xs font-semibold text-emerald-700 dark:text-emerald-300 hover:text-emerald-800 dark:hover:text-emerald-200 px-2 py-1 rounded hover:bg-emerald-50 dark:hover:bg-emerald-950/50 transition flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                          title="구글맵으로 보기"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" />
+                          <span>구글맵</span>
+                        </a>
+                      )}
 
                       {/* Local Actions: Edit & Delete (only shown when app passcode permission is unlocked) */}
                       {canEditLocal && (
@@ -658,6 +901,52 @@ export const BlogFeedView: React.FC<BlogFeedViewProps> = ({
             {t('feedLoadingDesc')}
           </p>
         </div>
+      ) : isCategoryFilterEmpty ? (
+        <div className="bg-white dark:bg-stone-900 rounded-2xl border border-dashed border-amber-300 dark:border-amber-700/70 p-10 text-center max-w-lg mx-auto space-y-4">
+          <div className="w-12 h-12 rounded-2xl bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300 flex items-center justify-center mx-auto">
+            <BookOpen className="w-6 h-6" />
+          </div>
+          <div className="space-y-1">
+            <h3 className="text-base font-bold text-stone-900 dark:text-stone-100">
+              {selectedCategory
+                ? `${formatCategoryDateSlash(selectedCategory.tripDate)} ${selectedCategory.title}`
+                : selectedCategories.length > 1
+                  ? `선택한 ${selectedCategories.length}개 분류에 연결된 일기가 없습니다`
+                  : '선택한 분류에 연결된 일기가 없습니다'}
+            </h3>
+            <p className="text-xs text-stone-500 dark:text-stone-400 leading-relaxed">
+              아직 이 분류 코드에 연결된 일기가 없습니다. 기존 일기는 전체 보기 또는 기간(년/월/일) 선택으로 바로 확인하실 수 있습니다.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            {onUpdateCategorySelection && (
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateCategorySelection({
+                    selectedCategoryId: null,
+                    selectedCategoryIds: [],
+                    filterMode: 'category',
+                    periodStart: '',
+                    periodEnd: '',
+                  })
+                }
+                className="px-4 py-2 rounded-xl bg-stone-900 dark:bg-stone-700 hover:bg-stone-700 text-white text-xs font-bold transition cursor-pointer"
+              >
+                전체 일기 보기
+              </button>
+            )}
+            {onOpenCategoryModal && (
+              <button
+                type="button"
+                onClick={onOpenCategoryModal}
+                className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold transition cursor-pointer"
+              >
+                기간·분류 선택
+              </button>
+            )}
+          </div>
+        </div>
       ) : (
         /* Empty State */
         <div className="bg-white dark:bg-stone-900 rounded-2xl border border-dashed border-stone-300 dark:border-stone-700 p-12 text-center max-w-lg mx-auto space-y-4">
@@ -675,6 +964,7 @@ export const BlogFeedView: React.FC<BlogFeedViewProps> = ({
           <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
             <button
               type="button"
+              data-skip-keepalive-unlock="true"
               onClick={onOpenNewDiary}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold shadow-md transition cursor-pointer"
             >

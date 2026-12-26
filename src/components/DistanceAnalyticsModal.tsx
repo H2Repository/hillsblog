@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { DiaryEntry } from '../types';
+import { BlogCategoryRecord, DiaryEntry } from '../types';
 import { useLanguage } from '../context/LanguageContext';
 import { SupportedLanguage } from '../i18n/translations';
 import { getLocalizedDiary, useTranslationVersion } from '../utils/translationService';
@@ -27,6 +27,9 @@ interface DistanceAnalyticsModalProps {
   isOpen: boolean;
   onClose: () => void;
   diaries: DiaryEntry[];
+  categories?: BlogCategoryRecord[];
+  filterMode?: 'category' | 'period';
+  selectedCategoryIds?: string[];
   onSelectDiary: (diary: DiaryEntry) => void;
   onViewOnMap: (diary: DiaryEntry) => void;
 }
@@ -101,7 +104,7 @@ interface ModalCopy {
 const MODAL_COPY: Record<SupportedLanguage, ModalCopy> = {
   ko: {
     title: '거리 측정',
-    subtitle: '하루 최다 이동, 구간별 최장 거리 및 일자별 누적 거리를 확인합니다.',
+    subtitle: '일자별 누적 거리, 하루 최다 이동 및 구간별 최장 거리를 확인합니다.',
     closeLabel: '닫기',
     totalCumulative: '누적 이동 거리',
     topDayLabel: '하루 최다 이동 (#1)',
@@ -289,6 +292,44 @@ const MODAL_COPY: Record<SupportedLanguage, ModalCopy> = {
     expandLegs: 'Ver tramos',
     collapseLegs: 'Ocultar',
   },
+  th: {
+    title: 'วิเคราะห์ระยะทาง',
+    subtitle: 'ดูวันที่เดินทางไกลที่สุด ช่วงทางที่ยาวที่สุด และระยะทางสะสมรายวัน',
+    closeLabel: 'ปิด',
+    totalCumulative: 'ระยะทางสะสมรวม',
+    topDayLabel: 'วันที่ไกลสุด (#1)',
+    topSegmentLabel: 'ช่วงยาวสุด (#1)',
+    tabDaily: 'วันที่ไกลสุด',
+    tabSegments: 'ช่วงที่ยาวสุด',
+    tabCumulative: 'สะสมรายวัน',
+    calculatingRoad: 'กำลังคำนวณระยะทางถนน',
+    roadBadge: 'ถนนจริง',
+    roadFirstOptionBadge: 'ถนนจริง (เส้นทางที่ 1)',
+    straightBadge: 'เส้นตรง',
+    segmentsUnit: 'ช่วง',
+    viewDiary: 'บันทึก',
+    viewMap: 'แผนที่',
+    emptyTitle: 'ยังไม่มีช่วงการเดินทางเพียงพอสำหรับการเปรียบเทียบ',
+    emptyDesc: 'บันทึกการเดินทางที่มีพิกัด GPS อย่างน้อย 2 รายการเพื่อดูอันดับและระยะทางสะสมรายวัน',
+    rankUnit: '',
+    dayUnit: 'วันที่ ',
+    dailyDistanceLabel: 'วันนั้น',
+    cumulativeDistanceLabel: 'สะสม',
+    sortOldestFirst: 'วันแรก → ล่าสุด',
+    sortNewestFirst: 'ล่าสุด → วันแรก',
+    recalcBtn: 'คำนวณถนนใหม่',
+    recalcRunningBtn: 'กำลังคำนวณ...',
+    recalcProgressText: 'กำลังคำนวณระยะทางถนนใหม่ ({done}/{total}) · ใช้เส้นทางที่ 1',
+    recalcStatusAllRoad: 'ใช้ถนนจริง {road}/{total} ช่วง · เส้นทางที่เหมาะสมที่สุด',
+    recalcStatusMixed: 'ถนนจริง {road}/{total} ช่วง · เส้นตรง {straight} ช่วง',
+    recalcDoneAllRoad: 'คำนวณเสร็จสิ้น · ใช้ถนนจริงครบทั้ง {total} ช่วง',
+    recalcDoneMixed: 'คำนวณเสร็จสิ้น · ถนนจริง {road} / เส้นตรง {straight} ช่วง',
+    recalcOfflineError: 'ไม่สามารถคำนวณเส้นทางถนนใหม่ขณะออฟไลน์ได้',
+    recalcLocationBasis: 'อ้างอิงตามตำแหน่งที่บันทึก',
+    noDataDash: '-',
+    expandLegs: 'ดูช่วงย่อย',
+    collapseLegs: 'ซ่อน',
+  },
 };
 
 function getDisplayLocationName(diary: DiaryEntry): string {
@@ -303,6 +344,9 @@ export const DistanceAnalyticsModal: React.FC<DistanceAnalyticsModalProps> = ({
   isOpen,
   onClose,
   diaries,
+  categories = [],
+  filterMode = 'category',
+  selectedCategoryIds = [],
   onSelectDiary,
   onViewOnMap,
 }) => {
@@ -310,7 +354,27 @@ export const DistanceAnalyticsModal: React.FC<DistanceAnalyticsModalProps> = ({
   const translationVersion = useTranslationVersion();
   const copy = MODAL_COPY[language] || MODAL_COPY.ko;
 
-  const [activeTab, setActiveTab] = useState<'daily' | 'segments' | 'cumulative'>('daily');
+  const isMultiOrPeriodBlocked =
+    filterMode === 'period' || selectedCategoryIds.length > 1;
+
+  const effectiveDiaries = useMemo(() => {
+    if (isMultiOrPeriodBlocked) return [];
+    if (filterMode === 'category' && selectedCategoryIds.length === 1) {
+      const targetId = selectedCategoryIds[0];
+      return diaries.filter((d) => d.categoryId === targetId);
+    }
+    return diaries;
+  }, [diaries, filterMode, selectedCategoryIds, isMultiOrPeriodBlocked]);
+
+  const effectiveCategories = useMemo(() => {
+    if (filterMode === 'category' && selectedCategoryIds.length === 1) {
+      const match = categories.filter((c) => c.id === selectedCategoryIds[0]);
+      if (match.length > 0) return match;
+    }
+    return categories;
+  }, [categories, filterMode, selectedCategoryIds]);
+
+  const [activeTab, setActiveTab] = useState<'cumulative' | 'daily' | 'segments'>('cumulative');
   const [cumulativeOrder, setCumulativeOrder] = useState<'asc' | 'desc'>('desc');
   const [expandedDate, setExpandedDate] = useState<string | null>(null);
   const hasAutoRetriedStraightRef = useRef(false);
@@ -320,7 +384,7 @@ export const DistanceAnalyticsModal: React.FC<DistanceAnalyticsModalProps> = ({
     isCalculatingRoadDistances,
     cumulativeDistanceKm,
     getSegmentDistance,
-  } = useRoadDistances(diaries);
+  } = useRoadDistances(effectiveDiaries);
 
   useEffect(() => {
     if (!isOpen) {
@@ -336,8 +400,14 @@ export const DistanceAnalyticsModal: React.FC<DistanceAnalyticsModalProps> = ({
     return () => document.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, onClose]);
 
-  const { dailyRankings, segmentRankings, dailyCumulativeList, straightSegmentsCount } = useMemo(() => {
-    const localized = diaries.map((d) => getLocalizedDiary(d, language));
+  const {
+    dailyRankings,
+    segmentRankings,
+    dailyCumulativeList,
+    straightSegmentsCount,
+    dayOneBaseDate,
+  } = useMemo(() => {
+    const localized = effectiveDiaries.map((d) => getLocalizedDiary(d, language));
     const sorted = sortDiariesChronological(localized);
     const chain = getDistanceDiariesChain(sorted);
 
@@ -415,6 +485,40 @@ export const DistanceAnalyticsModal: React.FC<DistanceAnalyticsModalProps> = ({
       }
     }
 
+    const parseDateKeyUtcMs = (dateStr: string): number | null => {
+      const m = (dateStr || '').trim().match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+      if (!m) return null;
+      const year = Number(m[1]);
+      const month = Number(m[2]);
+      const day = Number(m[3]);
+      if (!Number.isFinite(year) || !Number.isFinite(month) || !Number.isFinite(day)) return null;
+      return Date.UTC(year, month - 1, day);
+    };
+
+    // Use the earliest blog category tripDate as Day 1; fall back to earliest diary date if none exist
+    let categoryBaseMs: number | null = null;
+    let categoryBaseDateStr: string | null = null;
+    for (const cat of effectiveCategories) {
+      const ms = parseDateKeyUtcMs(cat.tripDate || '');
+      if (ms !== null && (categoryBaseMs === null || ms < categoryBaseMs)) {
+        categoryBaseMs = ms;
+        categoryBaseDateStr = (cat.tripDate || '').trim().slice(0, 10);
+      }
+    }
+
+    let diaryBaseMs: number | null = null;
+    let diaryBaseDateStr: string | null = null;
+    for (const d of sorted) {
+      const ms = parseDateKeyUtcMs(d.date || '');
+      if (ms !== null && (diaryBaseMs === null || ms < diaryBaseMs)) {
+        diaryBaseMs = ms;
+        diaryBaseDateStr = (d.date || '').trim().slice(0, 10);
+      }
+    }
+
+    const baseDateMs = categoryBaseMs !== null ? categoryBaseMs : diaryBaseMs;
+    const dayOneBaseDate = categoryBaseDateStr || diaryBaseDateStr;
+
     const chronologicalDays = Array.from(dayMap.values())
       .filter((item) => Math.round(item.rawKm * 10) / 10 > 0)
       .sort((a, b) => a.date.localeCompare(b.date));
@@ -422,11 +526,17 @@ export const DistanceAnalyticsModal: React.FC<DistanceAnalyticsModalProps> = ({
     let runningRawKm = 0;
     const cumulativeItems: DailyRankItem[] = chronologicalDays.map((item, idx) => {
       runningRawKm += item.rawKm;
+      const itemDateMs = parseDateKeyUtcMs(item.date);
+      let dayNumber = idx + 1;
+      if (baseDateMs !== null && itemDateMs !== null) {
+        const diffDays = Math.round((itemDateMs - baseDateMs) / 86_400_000);
+        dayNumber = diffDays >= 0 ? diffDays + 1 : diffDays;
+      }
       return {
         date: item.date,
         distanceKm: Math.round(item.rawKm * 10) / 10,
         cumulativeKm: Math.round(runningRawKm * 10) / 10,
-        dayNumber: idx + 1,
+        dayNumber,
         segmentCount: item.segments.length,
         hasRoadData: item.hasRoadData,
         startLabel: item.startLabel,
@@ -454,18 +564,19 @@ export const DistanceAnalyticsModal: React.FC<DistanceAnalyticsModalProps> = ({
       segmentRankings: segmentList,
       dailyCumulativeList: cumulativeItems,
       straightSegmentsCount: straightCount,
+      dayOneBaseDate,
     };
-  }, [diaries, language, translationVersion, roadVersion, getSegmentDistance]);
+  }, [effectiveDiaries, effectiveCategories, language, translationVersion, roadVersion, getSegmentDistance]);
 
   useEffect(() => {
-    if (!isOpen || hasAutoRetriedStraightRef.current) return;
+    if (!isOpen || isMultiOrPeriodBlocked || hasAutoRetriedStraightRef.current) return;
     if (straightSegmentsCount > 0 && !isCalculatingRoadDistances) {
       if (typeof navigator === 'undefined' || navigator.onLine) {
         hasAutoRetriedStraightRef.current = true;
-        recalculateRoadDistancesForDiaries(diaries, { onlyStraightSegments: true }).catch(() => {});
+        recalculateRoadDistancesForDiaries(effectiveDiaries, { onlyStraightSegments: true }).catch(() => {});
       }
     }
-  }, [isOpen, straightSegmentsCount, isCalculatingRoadDistances, diaries]);
+  }, [isOpen, isMultiOrPeriodBlocked, straightSegmentsCount, isCalculatingRoadDistances, effectiveDiaries]);
 
   if (!isOpen) return null;
 
@@ -484,6 +595,9 @@ export const DistanceAnalyticsModal: React.FC<DistanceAnalyticsModalProps> = ({
   };
 
   const formatDayLabel = (dayNumber: number) => {
+    if (dayNumber < 0) {
+      return `D${dayNumber}`;
+    }
     if (copy.dayUnit.endsWith(' ')) {
       return `${copy.dayUnit}${dayNumber}`;
     }
@@ -536,6 +650,33 @@ export const DistanceAnalyticsModal: React.FC<DistanceAnalyticsModalProps> = ({
           </button>
         </div>
 
+        {isMultiOrPeriodBlocked ? (
+          <div className="p-8 sm:p-10 text-center space-y-4">
+            <div className="w-12 h-12 rounded-2xl bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300 flex items-center justify-center mx-auto">
+              <Calendar className="w-6 h-6" />
+            </div>
+            <div className="space-y-1.5 max-w-md mx-auto">
+              <h3 className="text-base font-bold text-stone-900 dark:text-stone-100">
+                거리 측정을 할 수 없습니다
+              </h3>
+              <p className="text-xs sm:text-sm text-stone-600 dark:text-stone-300 leading-relaxed">
+                {filterMode === 'period' && selectedCategoryIds.length > 1
+                  ? '기간 선택 및 분류 다중 선택 상태에서는 거리 측정을 할 수 없습니다. 블로그 분류를 1개만 선택하거나 기간 선택을 해제해 주세요.'
+                  : filterMode === 'period'
+                    ? '기간 선택(다중 기간) 상태에서는 거리 측정을 할 수 없습니다. 블로그 분류를 1개만 선택하거나 전체 보기로 전환해 주세요.'
+                    : '분류가 다중 선택된 경우 거리 측정을 할 수 없습니다. 블로그 분류를 1개만 선택해 주세요.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-5 py-2.5 rounded-xl bg-stone-900 dark:bg-amber-600 hover:bg-stone-700 dark:hover:bg-amber-500 text-white text-xs font-bold transition cursor-pointer"
+            >
+              {copy.closeLabel}
+            </button>
+          </div>
+        ) : (
+        <>
         {/* Summary KPI Strip */}
         <div className="grid grid-cols-3 gap-2 px-3.5 py-3 sm:px-5 bg-stone-50 dark:bg-stone-950/60 border-b border-stone-200 dark:border-stone-800 shrink-0">
           <button
@@ -609,6 +750,27 @@ export const DistanceAnalyticsModal: React.FC<DistanceAnalyticsModalProps> = ({
         <div className="px-3.5 pt-3 pb-2 sm:px-5 bg-white dark:bg-stone-900 border-b border-stone-200 dark:border-stone-800 shrink-0">
           <div className="grid grid-cols-3 gap-1 p-1 bg-stone-100 dark:bg-stone-950 rounded-xl border border-stone-200 dark:border-stone-800">
             <button
+              id="tab-distance-cumulative"
+              type="button"
+              onClick={() => setActiveTab('cumulative')}
+              className={`min-h-[42px] px-1.5 sm:px-3 py-2 rounded-lg text-[11px] sm:text-xs font-bold transition whitespace-nowrap flex items-center justify-center gap-1 cursor-pointer ${
+                activeTab === 'cumulative'
+                  ? 'bg-stone-900 dark:bg-amber-600 text-white shadow-xs'
+                  : 'text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-200'
+              }`}
+            >
+              <ListOrdered className="hidden sm:inline w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">{copy.tabCumulative}</span>
+              <span
+                className={`text-[10px] sm:text-[11px] font-mono tabular-nums ${
+                  activeTab === 'cumulative' ? 'text-sky-300 dark:text-sky-100' : 'text-stone-400 dark:text-stone-500'
+                }`}
+              >
+                ({dailyCumulativeList.length})
+              </span>
+            </button>
+
+            <button
               id="tab-distance-daily"
               type="button"
               onClick={() => setActiveTab('daily')}
@@ -647,27 +809,6 @@ export const DistanceAnalyticsModal: React.FC<DistanceAnalyticsModalProps> = ({
                 }`}
               >
                 ({segmentRankings.length})
-              </span>
-            </button>
-
-            <button
-              id="tab-distance-cumulative"
-              type="button"
-              onClick={() => setActiveTab('cumulative')}
-              className={`min-h-[42px] px-1.5 sm:px-3 py-2 rounded-lg text-[11px] sm:text-xs font-bold transition whitespace-nowrap flex items-center justify-center gap-1 cursor-pointer ${
-                activeTab === 'cumulative'
-                  ? 'bg-stone-900 dark:bg-amber-600 text-white shadow-xs'
-                  : 'text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-200'
-              }`}
-            >
-              <ListOrdered className="hidden sm:inline w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">{copy.tabCumulative}</span>
-              <span
-                className={`text-[10px] sm:text-[11px] font-mono tabular-nums ${
-                  activeTab === 'cumulative' ? 'text-sky-300 dark:text-sky-100' : 'text-stone-400 dark:text-stone-500'
-                }`}
-              >
-                ({dailyCumulativeList.length})
               </span>
             </button>
           </div>
@@ -921,11 +1062,18 @@ export const DistanceAnalyticsModal: React.FC<DistanceAnalyticsModalProps> = ({
           ) : (
             <div className="space-y-2.5">
               <div className="flex items-center justify-between gap-2 pb-1">
-                <span className="text-xs text-stone-500 dark:text-stone-400 font-medium">
-                  {dailyCumulativeList.length > 0
-                    ? `${dailyCumulativeList[0]?.date} ~ ${dailyCumulativeList[dailyCumulativeList.length - 1]?.date}`
-                    : ''}
-                </span>
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-stone-500 dark:text-stone-400 font-medium min-w-0">
+                  <span>
+                    {dailyCumulativeList.length > 0
+                      ? `${dailyCumulativeList[0]?.date} ~ ${dailyCumulativeList[dailyCumulativeList.length - 1]?.date}`
+                      : ''}
+                  </span>
+                  {dayOneBaseDate && (
+                    <span className="text-[11px] font-mono text-amber-700 dark:text-amber-400">
+                      (1일차: {dayOneBaseDate})
+                    </span>
+                  )}
+                </div>
                 <button
                   id="btn-toggle-cumulative-order"
                   type="button"
@@ -949,7 +1097,8 @@ export const DistanceAnalyticsModal: React.FC<DistanceAnalyticsModalProps> = ({
                   Math.round((day.cumulativeKm / maxCumulativeKm) * 100)
                 );
                 const isExpanded = expandedDate === day.date;
-                const isLatestDay = day.dayNumber === dailyCumulativeList.length;
+                const isLatestDay =
+                  day.date === dailyCumulativeList[dailyCumulativeList.length - 1]?.date;
 
                 return (
                   <div
@@ -1086,6 +1235,8 @@ export const DistanceAnalyticsModal: React.FC<DistanceAnalyticsModalProps> = ({
             </div>
           )}
         </div>
+        </>
+        )}
       </div>
     </div>
   );

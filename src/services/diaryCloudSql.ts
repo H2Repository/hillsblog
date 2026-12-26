@@ -2,6 +2,7 @@ import { DiaryEntry, DiaryVisitRecord, TravelPhoto } from '../types';
 import { createThumbnail } from '../utils/imageCompressor';
 import {
   deleteLocalDiary,
+  getLocalDiaryById,
   getLocalMeta,
   saveLocalDiary,
   saveMultipleLocalDiaries,
@@ -25,6 +26,7 @@ export interface ServerDiaryMeta {
   time?: string;
   hasSubcollectionPhotos?: boolean;
   includeInDistance?: boolean;
+  categoryId?: string | null;
   photoSigs?: Record<string, string>;
   visitCount?: number;
 }
@@ -60,18 +62,32 @@ function computePhotoContentSig(url: string): string {
   return `${len}:${(hash >>> 0).toString(36)}`;
 }
 
+function sanitizePhotoCaptionForSig(caption: unknown, maxUnits: number = 120): string {
+  const sliced = String(caption ?? '').slice(0, maxUnits);
+  return sliced.replace(/[\uD800-\uDFFF]/g, (ch, idx, str) => {
+    const code = ch.charCodeAt(0);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = str.charCodeAt(idx + 1);
+      return next >= 0xdc00 && next <= 0xdfff ? ch : '';
+    }
+    const prev = idx > 0 ? str.charCodeAt(idx - 1) : 0;
+    return prev >= 0xd800 && prev <= 0xdbff ? ch : '';
+  });
+}
+
 function computePhotoFullSig(photo: TravelPhoto, order: number): string {
-  const contentSig = computePhotoContentSig(String(photo.url || ''));
-  return `${contentSig}|${photo.isCover ? 1 : 0}|${order}|${String(photo.caption || '').slice(0, 120)}`;
+  const contentSig = computePhotoContentSig(String(photo.url || '').trim());
+  const safeCaption = sanitizePhotoCaptionForSig(photo.caption, 120);
+  return `${contentSig}|${photo.isCover ? 1 : 0}|${order}|${safeCaption}`;
 }
 
 function buildDiaryPhotoSigs(photos: TravelPhoto[]): Record<string, string> {
   const sigs: Record<string, string> = {};
   photos.forEach((p, idx) => {
-    const pid = p?.id || `photo_${idx}`;
-    const url = String(p?.url || '');
+    const pid = String(p?.id || `photo_${idx}`).trim() || `photo_${idx}`;
+    const url = String(p?.url || '').trim();
     if (url && !p?.isThumbnailOnly && !url.startsWith('/api/')) {
-      sigs[pid] = computePhotoFullSig(p, idx);
+      sigs[pid] = computePhotoFullSig({ ...p, url }, idx);
     }
   });
   return sigs;
@@ -108,6 +124,9 @@ export function saveCachedServerMetaMap(metaMap: Record<string, ServerDiaryMeta>
           id: v.id,
           updatedAt: v.updatedAt,
           ...(v.createdAt !== undefined ? { createdAt: v.createdAt } : {}),
+          ...(v.title !== undefined ? { title: v.title } : {}),
+          ...(v.date !== undefined ? { date: v.date } : {}),
+          ...(v.time !== undefined ? { time: v.time } : {}),
           ...(v.hasSubcollectionPhotos !== undefined
             ? { hasSubcollectionPhotos: v.hasSubcollectionPhotos }
             : {}),
@@ -300,8 +319,9 @@ export function getDiaryServerStatus(
 ): ServerDiarySyncStatus {
   const serverMeta = findMatchingServerMeta(diary, serverMetaMap);
   if (serverMeta) {
-    const localUpdatedAt = diary.updatedAt || diary.createdAt || 0;
-    if (localUpdatedAt > serverMeta.updatedAt) {
+    const localUpdatedAt = Number(diary.updatedAt) || Number(diary.createdAt) || 0;
+    const serverUpdatedAt = Number(serverMeta.updatedAt) || 0;
+    if (localUpdatedAt > serverUpdatedAt) {
       return 'needs_update';
     }
     if (!areDiaryPhotosSyncedWithMeta(diary, serverMeta)) {
@@ -425,7 +445,7 @@ function blobToDataUrl(blob: Blob): Promise<string> {
 }
 
 function safeEncodeHeader(value: string, maxChars: number = 120): string {
-  const safe = Array.from(String(value || '')).slice(0, maxChars).join('');
+  const safe = sanitizePhotoCaptionForSig(value, maxChars);
   try {
     return encodeURIComponent(safe);
   } catch {
@@ -460,13 +480,16 @@ export async function upsertDiaryToServer(
       pid = `photo_${idx}_${Date.now().toString(36).slice(-4)}`;
     }
     usedIds.add(pid);
-    return pid === p.id ? p : { ...p, id: pid };
+    const trimmedUrl = String(p.url || '').trim();
+    if (pid === p.id && trimmedUrl === p.url) return p;
+    return { ...p, id: pid, url: trimmedUrl };
   });
 
   const photosMeta = await Promise.all(
     validPhotos.map(async (photo, idx) => {
-      const isServerStub = Boolean(photo.isThumbnailOnly) || photo.url.startsWith('/api/');
-      const isDataUrl = !isServerStub && photo.url.startsWith('data:image/');
+      const trimmedUrl = String(photo.url || '').trim();
+      const isServerStub = Boolean(photo.isThumbnailOnly) || trimmedUrl.startsWith('/api/');
+      const isDataUrl = !isServerStub && trimmedUrl.startsWith('data:image/');
       const existingValidThumb =
         typeof photo.thumbnailUrl === 'string' &&
         photo.thumbnailUrl.startsWith('data:image/') &&
@@ -508,7 +531,7 @@ export async function upsertDiaryToServer(
     })
   );
 
-  const nowTs = Math.max(diary.updatedAt || 0, diary.createdAt || 0, Date.now());
+  const nowTs = Math.max(Number(diary.updatedAt) || 0, Number(diary.createdAt) || 0, Date.now());
   const payload = {
     title: diary.title || '제목 없음',
     content: diary.content || '',
@@ -519,8 +542,9 @@ export async function upsertDiaryToServer(
     moodTags: Array.isArray(diary.moodTags) ? diary.moodTags : [],
     localInsights: diary.localInsights || { recommendedForSolo: '' },
     rating: diary.rating ?? 5,
+    ...(diary.categoryId !== undefined ? { categoryId: diary.categoryId } : {}),
     includeInDistance: diary.includeInDistance ?? diary.location?.includeInDistance ?? true,
-    createdAt: diary.createdAt || nowTs,
+    createdAt: Number(diary.createdAt) || nowTs,
     updatedAt: nowTs,
     isModified: Boolean(diary.isModified),
     photos: photosMeta.map(({ _originalPhoto, _isServerStub, ...rest }) => rest),
@@ -620,6 +644,7 @@ export async function upsertDiaryToServer(
   const normalizedPhotos = validPhotos.map((p, idx) => ({
     ...p,
     id: p.id || `photo_${idx}`,
+    url: String(p.url || '').trim(),
   }));
   const hasStubPhotos = normalizedPhotos.some(
     (p) => Boolean(p.isThumbnailOnly) || p.url.startsWith('/api/')
@@ -628,6 +653,7 @@ export async function upsertDiaryToServer(
   const updatedDiary: DiaryEntry = {
     ...diary,
     photos: normalizedPhotos,
+    createdAt: Number(diary.createdAt) || nowTs,
     updatedAt: nowTs,
     isModified: false,
     localSyncStatus: 'synced',
@@ -648,6 +674,7 @@ export async function upsertDiaryToServer(
     time: updatedDiary.time,
     hasSubcollectionPhotos: updatedDiary.hasSubcollectionPhotos,
     includeInDistance: updatedDiary.includeInDistance ?? updatedDiary.location?.includeInDistance ?? true,
+    categoryId: updatedDiary.categoryId ?? null,
     photoSigs: finalSigs,
     ...(flushedVisitCount !== undefined ? { visitCount: flushedVisitCount } : {}),
   };
@@ -938,8 +965,17 @@ export async function syncMissingAndUpdatedFromServer(
     // Reconcile local entries whose IDs diverged from an identical Cloud SQL entry (same date + title + time/createdAt)
     for (const local of localDiaries) {
       if (pendingDeleteSet.has(local.id)) continue;
+      // Re-verify from IDB before writing so concurrent edits/uploads during the network fetch are never overwritten
+      const latestIdb = await getLocalDiaryById(local.id).catch(() => null);
+      if (latestIdb && (Number(latestIdb.updatedAt) || 0) > (Number(local.updatedAt) || 0)) {
+        localMap.set(local.id, latestIdb);
+        continue;
+      }
+
       if (serverMetaMap[local.id]) {
-        if (local.localSyncStatus !== 'synced' && (local.updatedAt || local.createdAt || 0) <= serverMetaMap[local.id].updatedAt) {
+        const localUpdatedAt = Number(local.updatedAt) || Number(local.createdAt) || 0;
+        const serverUpdatedAt = Number(serverMetaMap[local.id].updatedAt) || 0;
+        if (local.localSyncStatus !== 'synced' && localUpdatedAt <= serverUpdatedAt) {
           const stamped: DiaryEntry = { ...local, localSyncStatus: 'synced' };
           await saveLocalDiary(stamped).catch(() => {});
           localMap.set(local.id, stamped);
@@ -949,13 +985,20 @@ export async function syncMissingAndUpdatedFromServer(
       }
       const matched = findMatchingServerMeta(local, serverMetaMap);
       if (matched && !pendingDeleteSet.has(matched.id) && !localMap.has(matched.id)) {
-        const localUpdatedAt = local.updatedAt || local.createdAt || 0;
+        // Also ensure matched.id was not concurrently saved into IDB while waiting for /meta
+        const existingMatchedInIdb = await getLocalDiaryById(matched.id).catch(() => null);
+        if (existingMatchedInIdb) {
+          localMap.set(matched.id, existingMatchedInIdb);
+          continue;
+        }
+        const localUpdatedAt = Number(local.updatedAt) || Number(local.createdAt) || 0;
+        const serverUpdatedAt = Number(matched.updatedAt) || 0;
         const reconciled: DiaryEntry = {
           ...local,
           id: matched.id,
-          createdAt: Math.min(local.createdAt || matched.createdAt || Date.now(), matched.createdAt || local.createdAt || Date.now()),
-          updatedAt: Math.max(local.updatedAt || 0, matched.updatedAt || 0),
-          localSyncStatus: localUpdatedAt > (matched.updatedAt || 0) ? 'needs_update' : 'synced',
+          createdAt: Math.min(Number(local.createdAt) || Number(matched.createdAt) || Date.now(), Number(matched.createdAt) || Number(local.createdAt) || Date.now()),
+          updatedAt: Math.max(localUpdatedAt, serverUpdatedAt),
+          localSyncStatus: localUpdatedAt > serverUpdatedAt ? 'needs_update' : 'synced',
         };
         await saveLocalDiary(reconciled).catch(() => {});
         await deleteLocalDiary(local.id).catch(() => {});
@@ -980,10 +1023,11 @@ export async function syncMissingAndUpdatedFromServer(
       if (!local) {
         idsToPull.push(id);
       } else {
-        const localUpdatedAt = local.updatedAt || local.createdAt || 0;
+        const localUpdatedAt = Number(local.updatedAt) || Number(local.createdAt) || 0;
+        const serverUpdatedAt = Number(meta.updatedAt) || 0;
         const missingCoverPreview =
           (local.photos?.length || 0) === 0 && Boolean(meta.hasSubcollectionPhotos);
-        if (meta.updatedAt > localUpdatedAt || missingCoverPreview) {
+        if (serverUpdatedAt > localUpdatedAt || missingCoverPreview) {
           idsToPull.push(id);
         }
       }
@@ -1022,7 +1066,10 @@ export async function syncMissingAndUpdatedFromServer(
     const toSave: DiaryEntry[] = [];
 
     for (const remote of pulledDiaries) {
-      const local = localMap.get(remote.id);
+      const remoteUpdatedAt = Number(remote.updatedAt) || Number(remote.createdAt) || 0;
+      // Check fresh IDB in case local edits/uploads occurred while /api/diaries/sync was in flight
+      const freshLocal = await getLocalDiaryById(remote.id).catch(() => null);
+      const local = freshLocal || localMap.get(remote.id);
       if (!local) {
         addedCount++;
         toSave.push({
@@ -1030,15 +1077,17 @@ export async function syncMissingAndUpdatedFromServer(
           localSyncStatus: 'synced',
         });
       } else {
-        const localUpdatedAt = local.updatedAt || local.createdAt || 0;
+        const localUpdatedAt = Number(local.updatedAt) || Number(local.createdAt) || 0;
         const hasPendingLocalEdit =
-          local.localSyncStatus === 'needs_update' && localUpdatedAt > remote.updatedAt;
-        if (hasPendingLocalEdit) {
+          !options?.force &&
+          local.localSyncStatus === 'needs_update' &&
+          localUpdatedAt >= remoteUpdatedAt;
+        if (hasPendingLocalEdit || localUpdatedAt > remoteUpdatedAt) {
           continue;
         }
         const missingCoverPreview =
           (local.photos?.length || 0) === 0 && Boolean(remote.photos?.length);
-        if (remote.updatedAt > localUpdatedAt || options?.force || missingCoverPreview) {
+        if (remoteUpdatedAt > localUpdatedAt || options?.force || missingCoverPreview) {
           // Preserve locally cached HD photos if photo signatures didn't change
           const remoteMeta = serverMetaMap[remote.id];
           const canKeepLocalPhotos =

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { DiaryEntry, TravelPhoto, ViewMode } from './types';
+import { BlogCategoryRecord, BlogCategorySelection, DiaryEntry, KmlFileRecord, SiteSettings, TravelPhoto, ViewMode } from './types';
 import { 
   getStoredDiaries, 
   saveDiaries, 
@@ -11,11 +11,13 @@ import {
   sanitizeDiaryEntry,
   diaryNeedsPhotoHydration,
   filterDiariesForExport,
-  filterValidPhotos
+  filterValidPhotos,
+  pickBetterDiary
 } from './utils/storage';
 import { Navbar } from './components/Navbar';
 import { BlogFeedView } from './components/BlogFeedView';
 import { TravelMapView } from './components/TravelMapView';
+import { KmlFilesView } from './components/KmlFilesView';
 import { DiaryEditorModal } from './components/DiaryEditorModal';
 import { DiaryDetailModal } from './components/DiaryDetailModal';
 import { PhotoLightbox } from './components/PhotoLightbox';
@@ -24,6 +26,8 @@ import { DataManagementModal } from './components/DataManagementModal';
 import { DistanceAnalyticsModal } from './components/DistanceAnalyticsModal';
 import { AppHelpModal } from './components/AppHelpModal';
 import { LoginModal } from './components/LoginModal';
+import { BlogCategoryModal } from './components/BlogCategoryModal';
+import { SiteSettingsModal } from './components/SiteSettingsModal';
 import { useLanguage } from './context/LanguageContext';
 import { useAuth } from './context/AuthContext';
 import {
@@ -49,7 +53,9 @@ import {
 } from './services/autoDiaryScheduler';
 import { getCachedDiaryTranslation, hasKorean, translateDiaryAsync } from './utils/translationService';
 import { 
+  getAllLocalBlogCategories,
   getAllLocalDiaries, 
+  getAllLocalKmlFiles,
   getLocalDiaryById,
   getLocalMeta,
   saveLocalDiary,
@@ -57,6 +63,34 @@ import {
   deleteLocalDiary,
   clearLocalDb
 } from './utils/localDb';
+import {
+  deleteKmlLocalAndSync,
+  patchKmlLocalAndSync,
+  saveKmlLocalAndSync,
+  syncKmlFilesWithServer,
+} from './services/kmlCloudSql';
+import {
+  deleteBlogCategoryLocalAndSync,
+  getSelectedCategoryIds,
+  loadSavedCategorySelection,
+  loadSavedCategorySelectionDurable,
+  saveBlogCategoryLocalAndSync,
+  saveCategorySelection,
+  sortCategories,
+  syncBlogCategoriesWithServer,
+} from './services/categoryCloudSql';
+import {
+  loadLocalSiteSettings,
+  loadSavedSiteSettings,
+  saveSiteSettingsLocally,
+} from './services/siteSettingsService';
+import {
+  detectCountryFromKml,
+  parseKmlContent,
+  readKmlOrKmzFile,
+  sanitizeKmlFileName,
+  triggerKmlFileDownload,
+} from './utils/kml';
 import {
   ServerDiaryMeta,
   addPendingServerDeleteId,
@@ -108,6 +142,17 @@ export default function App() {
     updateAutoDiarySettings,
   } = useAuth();
   const [diaries, setDiaries] = useState<DiaryEntry[]>(() => getStoredDiaries());
+  const [kmlFiles, setKmlFiles] = useState<KmlFileRecord[]>([]);
+  const [blogCategories, setBlogCategories] = useState<BlogCategoryRecord[]>([]);
+  const [categorySelection, setCategorySelection] = useState<BlogCategorySelection>(() =>
+    loadSavedCategorySelection()
+  );
+  const categorySelectionRef = useRef(categorySelection);
+  categorySelectionRef.current = categorySelection;
+  const [isCategoryModalOpen, setIsCategoryModalOpen] = useState(false);
+  const [siteSettings, setSiteSettings] = useState<SiteSettings>(() => loadSavedSiteSettings());
+  const [isSiteSettingsOpen, setIsSiteSettingsOpen] = useState(false);
+  const [focusedKmlId, setFocusedKmlId] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<ViewMode>('blog');
   const [toastMessage, setToastMessage] = useState<{ text: string; type: 'success' | 'error' | 'info' } | null>(null);
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
@@ -124,6 +169,8 @@ export default function App() {
   );
   const [isInitialSyncing, setIsInitialSyncing] = useState(true);
   const [isCheckingServer, setIsCheckingServer] = useState(false);
+  const isCheckingServerRef = useRef(isCheckingServer);
+  isCheckingServerRef.current = isCheckingServer;
   const [uploadingDiaryIds, setUploadingDiaryIds] = useState<Record<string, boolean>>({});
   const inFlightUploadIdsRef = useRef<Set<string>>(new Set());
   const pendingUploadDiaryRef = useRef<DiaryEntry | null>(null);
@@ -133,8 +180,10 @@ export default function App() {
   >(null);
   const isFlushingDeletesRef = useRef(false);
   const isAutoPushingRef = useRef(false);
+  const syncEpochRef = useRef<number>(0);
   const lastAutoPushFinishedAtRef = useRef<number>(0);
   const failedAutoPushCooldownRef = useRef<Map<string, number>>(new Map());
+  const sessionAttemptedAutoPushRef = useRef<Map<string, { updatedAt: number; until: number }>>(new Map());
   const isAdminRef = useRef(isAdmin);
   isAdminRef.current = isAdmin;
   const canEditLocalRef = useRef(canEditLocal);
@@ -270,14 +319,29 @@ export default function App() {
                 setPendingDeleteIds(delRes.failedIds);
               }
             }
+            const startEpoch = syncEpochRef.current;
             const syncRes = await syncMissingAndUpdatedFromServer(localList, getIdToken);
             if (!isMounted) return true;
             setIsServerOnline(syncRes.online);
             if (syncRes.online && !syncRes.errorMessage) {
               lastAutoSyncAtRef.current = Date.now();
-              setServerMetaMap(syncRes.serverMetaMap);
+              const concurrentMutation =
+                syncEpochRef.current !== startEpoch ||
+                isAutoPushingRef.current ||
+                inFlightUploadIdsRef.current.size > 0;
+              setServerMetaMap((prev) => {
+                if (!concurrentMutation) return syncRes.serverMetaMap;
+                const merged: Record<string, ServerDiaryMeta> = { ...syncRes.serverMetaMap };
+                for (const [id, prevMeta] of Object.entries(prev) as Array<[string, ServerDiaryMeta]>) {
+                  const nextMeta = merged[id];
+                  if (!nextMeta || (Number(prevMeta.updatedAt) || 0) > (Number(nextMeta.updatedAt) || 0)) {
+                    merged[id] = prevMeta;
+                  }
+                }
+                return merged;
+              });
               setHasLoadedServerMeta(true);
-              if (syncRes.addedCount > 0 || syncRes.updatedCount > 0) {
+              if (!concurrentMutation && (syncRes.addedCount > 0 || syncRes.updatedCount > 0)) {
                 const freshLocal = await getAllLocalDiaries();
                 const cleaned = freshLocal.map((item) => sanitizeDiaryEntry(item).entry);
                 const { deduplicated, removedIds } = deduplicateDiaries(cleaned);
@@ -297,6 +361,16 @@ export default function App() {
           // One delayed retry in case Cloud SQL Developer Edition was waking from scale-to-zero
           setTimeout(() => {
             if (!isMounted) return;
+            syncKmlFilesWithServer({ isAdmin: isAdminRef.current, getIdToken })
+              .then((merged) => {
+                if (isMounted) setKmlFiles(merged);
+              })
+              .catch(() => {});
+            syncBlogCategoriesWithServer({ isAdmin: isAdminRef.current, getIdToken })
+              .then((merged) => {
+                if (isMounted) setBlogCategories(merged);
+              })
+              .catch(() => {});
             getAllLocalDiaries()
               .then((latestLocal) => runBootSync(latestLocal.map((item) => sanitizeDiaryEntry(item).entry)))
               .catch(() => {})
@@ -397,6 +471,11 @@ export default function App() {
         if (!options?.bypassCooldown) {
           const cooldownUntil = failedAutoPushCooldownRef.current.get(d.id) || 0;
           if (cooldownUntil > now) return false;
+          const attempted = sessionAttemptedAutoPushRef.current.get(d.id);
+          const localTs = Number(d.updatedAt) || Number(d.createdAt) || 0;
+          if (attempted && attempted.until > now && localTs <= attempted.updatedAt) {
+            return false;
+          }
         }
         return true;
       });
@@ -404,6 +483,7 @@ export default function App() {
       if (targets.length === 0) {
         return { uploaded: 0, failed: 0, serverCount: Object.keys(activeMetaMap).length };
       }
+      syncEpochRef.current += 1;
 
       let uploaded = 0;
       let failed = 0;
@@ -482,21 +562,52 @@ export default function App() {
             uploadTimeoutMs,
             '일기 업로드 응답 시간이 초과되었습니다.'
           );
+          let diaryToSave = updatedDiary;
           if (updatedDiary.id !== originalId) {
+            const existingTargetRow = await getLocalDiaryById(updatedDiary.id).catch(() => null);
+            if (existingTargetRow) {
+              diaryToSave = pickBetterDiary(updatedDiary, existingTargetRow).winner;
+              diaryToSave = {
+                ...diaryToSave,
+                id: updatedDiary.id,
+                localSyncStatus: 'synced',
+                isModified: false,
+              };
+            }
             await deleteLocalDiary(originalId).catch(() => {});
           }
-          await saveLocalDiary(updatedDiary);
+          await saveLocalDiary(diaryToSave);
           nextMetaMap[meta.id] = {
             ...meta,
             visitCount: nextMetaMap[meta.id]?.visitCount ?? meta.visitCount,
           };
           saveCachedServerMetaMap(nextMetaMap);
-          if (getDiaryServerStatus(updatedDiary, nextMetaMap, true) !== 'synced') {
-            failedAutoPushCooldownRef.current.set(originalId, Date.now() + 120_000);
-            failedAutoPushCooldownRef.current.set(meta.id, Date.now() + 120_000);
+          const postStatus = getDiaryServerStatus(diaryToSave, nextMetaMap, true);
+          const syncedTs = Number(diaryToSave.updatedAt) || Number(diaryToSave.createdAt) || 0;
+          if (postStatus !== 'synced') {
+            console.warn(`[AutoPush] Post-upload status still '${postStatus}' for ${meta.id}`, {
+              localUpdatedAt: diaryToSave.updatedAt,
+              serverUpdatedAt: nextMetaMap[meta.id]?.updatedAt,
+              localPhotos: diaryToSave.photos?.length,
+              serverPhotoSigs: Object.keys(nextMetaMap[meta.id]?.photoSigs || {}),
+            });
+            failedAutoPushCooldownRef.current.set(originalId, Date.now() + 24 * 60 * 60_000);
+            failedAutoPushCooldownRef.current.set(meta.id, Date.now() + 24 * 60 * 60_000);
+            sessionAttemptedAutoPushRef.current.set(originalId, {
+              updatedAt: syncedTs,
+              until: Date.now() + 24 * 60 * 60_000,
+            });
+            sessionAttemptedAutoPushRef.current.set(meta.id, {
+              updatedAt: syncedTs,
+              until: Date.now() + 24 * 60 * 60_000,
+            });
           } else {
             failedAutoPushCooldownRef.current.delete(originalId);
             failedAutoPushCooldownRef.current.delete(meta.id);
+            sessionAttemptedAutoPushRef.current.set(meta.id, {
+              updatedAt: syncedTs,
+              until: Date.now() + 24 * 60 * 60_000,
+            });
           }
           uploaded++;
         } catch (err: any) {
@@ -515,8 +626,18 @@ export default function App() {
       }
 
       if (uploaded > 0) {
+        syncEpochRef.current += 1;
         saveCachedServerMetaMap(nextMetaMap);
-        setServerMetaMap(nextMetaMap);
+        setServerMetaMap((prev) => {
+          const merged: Record<string, ServerDiaryMeta> = { ...nextMetaMap };
+          for (const [id, prevMeta] of Object.entries(prev) as Array<[string, ServerDiaryMeta]>) {
+            const nextMeta = merged[id];
+            if (!nextMeta || (Number(prevMeta.updatedAt) || 0) > (Number(nextMeta.updatedAt) || 0)) {
+              merged[id] = prevMeta;
+            }
+          }
+          return merged;
+        });
         setHasLoadedServerMeta(true);
         setIsServerOnline(true);
 
@@ -658,6 +779,15 @@ export default function App() {
     const becameAdmin = !prevIsAdminRef.current && isAdmin;
     prevIsAdminRef.current = isAdmin;
 
+    if (isServerOnline) {
+      syncKmlFilesWithServer({ isAdmin, getIdToken })
+        .then((merged) => setKmlFiles(merged))
+        .catch(() => {});
+      syncBlogCategoriesWithServer({ isAdmin, getIdToken })
+        .then((merged) => setBlogCategories(merged))
+        .catch(() => {});
+    }
+
     if (!isAdmin || !isServerOnline) return;
     if (pendingDeleteIds.length > 0) {
       syncPendingDeletesWithServer({ showToastOnComplete: true }).catch(() => {});
@@ -678,7 +808,24 @@ export default function App() {
           }
         });
       }
-      if (unsyncedLocalCount > 0) {
+      const nowForAutoPush = Date.now();
+      const autoPushPendingCount =
+        unsyncedLocalCount > 0
+          ? diaries.filter((d) => {
+              if (inFlightUploadIdsRef.current.has(d.id)) return false;
+              if (getDiaryServerStatus(d, serverMetaMap, true) === 'synced') return false;
+              const cooldownUntil = failedAutoPushCooldownRef.current.get(d.id) || 0;
+              if (cooldownUntil > nowForAutoPush) return false;
+              const attempted = sessionAttemptedAutoPushRef.current.get(d.id);
+              const localTs = Number(d.updatedAt) || Number(d.createdAt) || 0;
+              if (attempted && attempted.until > nowForAutoPush && localTs <= attempted.updatedAt) {
+                return false;
+              }
+              return true;
+            }).length
+          : 0;
+      if (autoPushPendingCount > 0) {
+        if (!isAdminRef.current) return;
         const elapsed = Date.now() - lastAutoPushFinishedAtRef.current;
         if (elapsed >= 4000) {
           pushUnsyncedDiariesToServer().catch(() => {});
@@ -707,7 +854,11 @@ export default function App() {
       options && typeof options === 'object' && 'bypassCooldown' in options && (options as { bypassCooldown?: boolean }).bypassCooldown
     );
     const now = Date.now();
-    if (isCheckingServer || (!bypassCooldown && now - lastManualSyncAtRef.current < 3000)) {
+    if (
+      isCheckingServer ||
+      isAutoPushingRef.current ||
+      (!bypassCooldown && now - lastManualSyncAtRef.current < 3000)
+    ) {
       return;
     }
     setIsCheckingServer(true);
@@ -728,7 +879,17 @@ export default function App() {
         }
       }
 
-      const currentLocal = await getAllLocalDiaries();
+      const [currentLocal, mergedKml, mergedCategories] = await Promise.all([
+        getAllLocalDiaries(),
+        syncKmlFilesWithServer({ isAdmin: isAdminRef.current, getIdToken }).catch(() => null),
+        syncBlogCategoriesWithServer({ isAdmin: isAdminRef.current, getIdToken }).catch(() => null),
+      ]);
+      if (mergedKml) {
+        setKmlFiles(mergedKml);
+      }
+      if (mergedCategories) {
+        setBlogCategories(mergedCategories);
+      }
       const syncRes = await syncMissingAndUpdatedFromServer(currentLocal, getIdToken, { force: true });
       setIsServerOnline(syncRes.online);
       if (syncRes.online && !syncRes.errorMessage) {
@@ -752,6 +913,8 @@ export default function App() {
         let pushedCount = 0;
         let failedPushCount = 0;
         if (isAdminRef.current) {
+          failedAutoPushCooldownRef.current.clear();
+          sessionAttemptedAutoPushRef.current.clear();
           const pushRes = await pushUnsyncedDiariesToServer({
             bypassCooldown: true,
             currentMetaMap: syncRes.serverMetaMap,
@@ -812,9 +975,18 @@ export default function App() {
     const silentBackgroundSync = async () => {
       if (!active) return;
       if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+      if (
+        isAutoPushingRef.current ||
+        isCheckingServerRef.current ||
+        inFlightUploadIdsRef.current.size > 0
+      ) {
+        return;
+      }
       const now = Date.now();
+      if (now - lastAutoPushFinishedAtRef.current < 15_000) return;
       if (now - lastAutoSyncAtRef.current < 30_000) return;
       lastAutoSyncAtRef.current = now;
+      const startEpoch = syncEpochRef.current;
       try {
         if (isAdminRef.current) {
           await syncPendingDeletesWithServer({ showToastOnComplete: true }).catch(() => {});
@@ -822,11 +994,28 @@ export default function App() {
         const localList = await getAllLocalDiaries();
         const cleanedLocal = localList.map((item) => sanitizeDiaryEntry(item).entry);
         const syncRes = await syncMissingAndUpdatedFromServer(cleanedLocal, getIdToken);
-        if (!active) return;
+        if (
+          !active ||
+          syncEpochRef.current !== startEpoch ||
+          isAutoPushingRef.current ||
+          inFlightUploadIdsRef.current.size > 0
+        ) {
+          return;
+        }
         setIsServerOnline(syncRes.online);
         if (syncRes.online && !syncRes.errorMessage) {
           setServerMetaMap(syncRes.serverMetaMap);
           setHasLoadedServerMeta(true);
+          syncKmlFilesWithServer({ isAdmin: isAdminRef.current, getIdToken })
+            .then((merged) => {
+              if (active) setKmlFiles(merged);
+            })
+            .catch(() => {});
+          syncBlogCategoriesWithServer({ isAdmin: isAdminRef.current, getIdToken })
+            .then((merged) => {
+              if (active) setBlogCategories(merged);
+            })
+            .catch(() => {});
           if (syncRes.addedCount > 0 || syncRes.updatedCount > 0) {
             const refreshed = await getAllLocalDiaries();
             const cleaned = refreshed.map((item) => sanitizeDiaryEntry(item).entry);
@@ -873,11 +1062,316 @@ export default function App() {
 
   // Modals state
   const [isEditorOpen, setIsEditorOpen] = useState(false);
+  const isEditorOpenRef = useRef(false);
+  isEditorOpenRef.current = isEditorOpen;
   const [editingDiary, setEditingDiary] = useState<DiaryEntry | null>(null);
   const [selectedDiary, setSelectedDiary] = useState<DiaryEntry | null>(null);
   const [openDetailAtVisits, setOpenDetailAtVisits] = useState(false);
   const [visitSyncVersion, setVisitSyncVersion] = useState(0);
   const [focusedMapDiaryId, setFocusedMapDiaryId] = useState<string | null>(null);
+
+  // Load & sync KML files from IndexedDB + Cloud SQL on mount and when online
+  useEffect(() => {
+    let active = true;
+    getAllLocalKmlFiles()
+      .then((localKml) => {
+        if (active && localKml.length > 0) {
+          setKmlFiles(localKml);
+        }
+      })
+      .catch(() => {});
+
+    syncKmlFilesWithServer({ isAdmin: isAdminRef.current, getIdToken })
+      .then((merged) => {
+        if (active) setKmlFiles(merged);
+      })
+      .catch(() => {});
+
+    getAllLocalBlogCategories()
+      .then((localCats) => {
+        if (active && localCats.length > 0) {
+          setBlogCategories(localCats);
+        }
+      })
+      .catch(() => {});
+
+    syncBlogCategoriesWithServer({ isAdmin: isAdminRef.current, getIdToken })
+      .then((merged) => {
+        if (active) setBlogCategories(merged);
+      })
+      .catch(() => {});
+
+    loadLocalSiteSettings()
+      .then((local) => {
+        if (active) setSiteSettings(local);
+      })
+      .catch(() => {});
+
+    loadSavedCategorySelectionDurable()
+      .then((durable) => {
+        if (!active || !durable) return;
+        const hasDurableSelection =
+          Boolean(durable.selectedCategoryId) ||
+          durable.filterMode === 'period' && Boolean(durable.periodStart || durable.periodEnd);
+        const current = categorySelectionRef.current;
+        const hasCurrentSelection =
+          Boolean(current.selectedCategoryId) ||
+          current.filterMode === 'period' && Boolean(current.periodStart || current.periodEnd);
+        if (hasDurableSelection && !hasCurrentSelection) {
+          setCategorySelection(durable);
+          saveCategorySelection(durable);
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    const title = siteSettings.blogTitle?.trim();
+    if (title) {
+      document.title = title;
+    } else {
+      document.title = t('appTitle');
+    }
+  }, [siteSettings.blogTitle, t]);
+
+  const handleSaveSiteSettings = (next: SiteSettings) => {
+    const saved = saveSiteSettingsLocally({
+      ...next,
+      updatedAt: Date.now(),
+    });
+    setSiteSettings(saved);
+    setToastMessage({
+      text: '화면 로고 및 블로그 설정이 이 기기(로컬)에 저장되었습니다.',
+      type: 'success',
+    });
+    setTimeout(() => setToastMessage(null), 3000);
+  };
+
+  // One-time durable local backfill (v2): assign ALL unassigned local diaries to '20260922-01' and sync with server if needed
+  useEffect(() => {
+    const MIGRATION_KEY = 'hills_migration_assign_20260922_01_v2';
+    if (typeof localStorage === 'undefined') return;
+    if (localStorage.getItem(MIGRATION_KEY) === 'done') return;
+    if (isInitialSyncing) return;
+    if (diaries.length === 0) return;
+
+    const defaultCat =
+      blogCategories.find((c) => c.code === '20260922-01') ||
+      blogCategories.find((c) => c.id === 'cat_20260922_sea');
+    if (!defaultCat) return;
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const localAll = await getAllLocalDiaries().catch(() => diariesRef.current);
+        if (cancelled || localAll.length === 0) return;
+
+        const targetList = localAll.filter((d) => !d.categoryId);
+        if (targetList.length > 0) {
+          const nowTs = Date.now();
+          const updatedLocal: DiaryEntry[] = [];
+          const needServerPush: DiaryEntry[] = [];
+
+          for (const entry of targetList) {
+            const matchedMeta = serverMetaMap[entry.id] || findMatchingServerMeta(entry, serverMetaMap);
+            const serverAlreadyDefault =
+              Boolean(matchedMeta) && defaultCat.id === 'cat_20260922_sea';
+
+            const nextEntry: DiaryEntry = serverAlreadyDefault
+              ? { ...entry, categoryId: defaultCat.id }
+              : {
+                  ...entry,
+                  categoryId: defaultCat.id,
+                  updatedAt: Math.max(Number(entry.updatedAt) || 0, nowTs),
+                  isModified: Boolean(matchedMeta),
+                  localSyncStatus: matchedMeta ? 'needs_update' : 'not_on_server',
+                };
+
+            updatedLocal.push(nextEntry);
+            if (!serverAlreadyDefault) {
+              needServerPush.push(nextEntry);
+            }
+          }
+
+          await saveMultipleLocalDiaries(updatedLocal).catch(() => {});
+          if (cancelled) return;
+
+          const updatedById = new Map(updatedLocal.map((d) => [d.id, d]));
+          setDiaries((prev) => {
+            const next = prev.map((d) => updatedById.get(d.id) || d);
+            saveDiaries(next);
+            return next;
+          });
+
+          if (needServerPush.length > 0 && isAdminRef.current && (typeof navigator === 'undefined' || navigator.onLine)) {
+            for (const entry of needServerPush) {
+              try {
+                await upsertDiaryToServer(entry, getIdToken);
+              } catch {}
+            }
+          }
+        }
+
+        try {
+          localStorage.setItem(MIGRATION_KEY, 'done');
+        } catch {}
+      } catch {}
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [blogCategories, isInitialSyncing, diaries.length, serverMetaMap]);
+
+  const selectedBlogCategory = useMemo(() => {
+    if (!categorySelection.selectedCategoryId) return null;
+    return blogCategories.find((c) => c.id === categorySelection.selectedCategoryId) || null;
+  }, [blogCategories, categorySelection.selectedCategoryId]);
+
+  const handleApplyCategorySelection = (next: BlogCategorySelection) => {
+    setCategorySelection(next);
+    saveCategorySelection(next);
+  };
+
+  const handleSaveBlogCategory = async (record: BlogCategoryRecord) => {
+    setBlogCategories((prev) =>
+      sortCategories([record, ...prev.filter((item) => item.id !== record.id)])
+    );
+    const { syncedToServer } = await saveBlogCategoryLocalAndSync(record, {
+      isAdmin: isAdminRef.current,
+      getIdToken,
+    });
+    setToastMessage({
+      text: syncedToServer
+        ? `분류 '${record.title}'이(가) 서버에 저장되었습니다.`
+        : `분류 '${record.title}'이(가) 로컬에 저장되었습니다.`,
+      type: 'success',
+    });
+    setTimeout(() => setToastMessage(null), 3000);
+  };
+
+  const handleDeleteBlogCategory = async (categoryId: string) => {
+    setBlogCategories((prev) => prev.filter((item) => item.id !== categoryId));
+    const currentSelectedIds = getSelectedCategoryIds(categorySelection);
+    if (currentSelectedIds.includes(categoryId)) {
+      const nextIds = currentSelectedIds.filter((id) => id !== categoryId);
+      handleApplyCategorySelection({
+        ...categorySelection,
+        selectedCategoryId: nextIds[0] || null,
+        selectedCategoryIds: nextIds,
+        filterMode: 'category',
+      });
+    }
+    await deleteBlogCategoryLocalAndSync(categoryId, {
+      isAdmin: isAdminRef.current,
+      getIdToken,
+    });
+    setToastMessage({ text: '블로그 분류가 삭제되었습니다.', type: 'success' });
+    setTimeout(() => setToastMessage(null), 3000);
+  };
+
+  const handleSaveKmlFile = async (record: KmlFileRecord) => {
+    setKmlFiles((prev) => {
+      const next = [record, ...prev.filter((item) => item.id !== record.id)];
+      return next.sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0));
+    });
+    await saveKmlLocalAndSync(record, { isAdmin: isAdminRef.current, getIdToken });
+  };
+
+  const handleUpdateKmlMeta = async (
+    kmlId: string,
+    patch: Partial<
+      Pick<KmlFileRecord, 'visibleOnMap' | 'downloadCount' | 'lastDownloadedAt' | 'updatedAt'>
+    >
+  ) => {
+    let updatedRecord: KmlFileRecord | null = null;
+    setKmlFiles((prev) =>
+      prev.map((item) => {
+        if (item.id !== kmlId) return item;
+        updatedRecord = {
+          ...item,
+          ...patch,
+          updatedAt: patch.updatedAt ?? Date.now(),
+        };
+        return updatedRecord;
+      })
+    );
+    if (updatedRecord) {
+      await patchKmlLocalAndSync(updatedRecord, patch, {
+        isAdmin: isAdminRef.current,
+        getIdToken,
+      });
+    }
+  };
+
+  const handleDeleteKmlFile = async (kmlId: string) => {
+    setKmlFiles((prev) => prev.filter((item) => item.id !== kmlId));
+    await deleteKmlLocalAndSync(kmlId, { isAdmin: isAdminRef.current, getIdToken });
+  };
+
+  const handleDownloadKmlFromMap = async (record: KmlFileRecord) => {
+    triggerKmlFileDownload(record.fileName || record.name, record.kmlContent);
+    if (canEditLocalRef.current || isAdminRef.current) {
+      const now = Date.now();
+      await handleUpdateKmlMeta(record.id, {
+        downloadCount: (record.downloadCount || 0) + 1,
+        lastDownloadedAt: now,
+        updatedAt: now,
+      });
+    }
+    setToastMessage({ text: `${record.fileName} KML 다운로드 완료`, type: 'success' });
+    setTimeout(() => setToastMessage(null), 3000);
+  };
+
+  const handleImportKmlFilesFromMap = async (fileList: FileList | File[]) => {
+    if (!canEditLocalRef.current && !isAdminRef.current) {
+      openLoginModal('KML 파일을 추가하려면 앱 사용 패스워드를 해제하거나 로그인해주세요.', 'local');
+      return;
+    }
+    const files = Array.from(fileList || []);
+    let added = 0;
+    let firstAddedId: string | null = null;
+    for (const file of files) {
+      try {
+        const { kmlContent, baseName } = await readKmlOrKmzFile(file);
+        const parsed = parseKmlContent(kmlContent);
+        const detected = detectCountryFromKml(parsed, file.name);
+        const now = Date.now();
+        const record: KmlFileRecord = {
+          id: `kml-${now}-${Math.random().toString(36).slice(2, 7)}`,
+          name: parsed.documentName || baseName || 'KML 지도',
+          fileName: sanitizeKmlFileName(baseName || file.name),
+          country: detected.country,
+          countryCode: detected.countryCode,
+          sourceType: 'uploaded',
+          kmlContent,
+          pointsCount: parsed.points.length,
+          linesCount: parsed.paths.length,
+          byteSize: new Blob([kmlContent]).size,
+          visibleOnMap: true,
+          downloadCount: 0,
+          lastDownloadedAt: null,
+          createdAt: now,
+          updatedAt: now,
+        };
+        await handleSaveKmlFile(record);
+        added += 1;
+        if (!firstAddedId) firstAddedId = record.id;
+      } catch (err: any) {
+        setToastMessage({ text: err?.message || 'KML 파일 처리 실패', type: 'error' });
+        setTimeout(() => setToastMessage(null), 3500);
+      }
+    }
+    if (added > 0 && firstAddedId) {
+      setFocusedKmlId(firstAddedId);
+      setToastMessage({ text: `KML 파일 ${added}개를 지도에 추가했습니다.`, type: 'success' });
+      setTimeout(() => setToastMessage(null), 3000);
+    }
+  };
 
   // Translation
   useEffect(() => {
@@ -946,7 +1440,12 @@ export default function App() {
 
     try {
       // Commit to IndexedDB first via pooled connection so save completes immediately without React render contention
+      syncEpochRef.current += 1;
+      failedAutoPushCooldownRef.current.delete(targetEntry.id);
+      sessionAttemptedAutoPushRef.current.delete(targetEntry.id);
       if (obsoleteIdToDelete) {
+        failedAutoPushCooldownRef.current.delete(obsoleteIdToDelete);
+        sessionAttemptedAutoPushRef.current.delete(obsoleteIdToDelete);
         await deleteLocalDiary(obsoleteIdToDelete).catch(() => {});
       }
       await saveLocalDiary(targetEntry);
@@ -995,6 +1494,13 @@ export default function App() {
       matchedServerMeta?.id ||
       (target.localSyncStatus !== 'not_on_server' || Boolean(serverMetaMap[targetId]) ? targetId : null);
 
+    syncEpochRef.current += 1;
+    failedAutoPushCooldownRef.current.delete(targetId);
+    sessionAttemptedAutoPushRef.current.delete(targetId);
+    if (serverIdToDelete) {
+      failedAutoPushCooldownRef.current.delete(serverIdToDelete);
+      sessionAttemptedAutoPushRef.current.delete(serverIdToDelete);
+    }
     setDeleteTarget(null);
     setDiaries((prev) => prev.filter(d => d.id !== targetId));
     if (selectedDiary && selectedDiary.id === targetId) setSelectedDiary(null);
@@ -1056,6 +1562,8 @@ export default function App() {
       openLoginModal('새 일기를 추가하려면 앱 사용 패스워드 또는 블로그 관리자 로그인이 필요합니다.', 'local');
       return;
     }
+    isEditorOpenRef.current = true;
+    bgKeepAliveRef.current?.setSuspended(true);
     setEditingDiary(null);
     setIsEditorOpen(true);
   };
@@ -1075,6 +1583,8 @@ export default function App() {
       openLoginModal('일기를 수정하려면 앱 사용 패스워드 또는 블로그 관리자 로그인이 필요합니다.', 'local');
       return;
     }
+    isEditorOpenRef.current = true;
+    bgKeepAliveRef.current?.setSuspended(true);
     const original = diaries.find((item) => item.id === diary.id) || diary;
     if (
       diaryNeedsPhotoHydration(original) &&
@@ -1149,30 +1659,58 @@ export default function App() {
       return;
     }
 
+    failedAutoPushCooldownRef.current.delete(originalId);
+    sessionAttemptedAutoPushRef.current.delete(originalId);
+    if (existingMeta?.id) {
+      failedAutoPushCooldownRef.current.delete(existingMeta.id);
+      sessionAttemptedAutoPushRef.current.delete(existingMeta.id);
+    }
     inFlightUploadIdsRef.current.add(originalId);
     setUploadingDiaryIds((prev) => ({ ...prev, [originalId]: true }));
+    syncEpochRef.current += 1;
     try {
       const { updatedDiary, meta } = await upsertDiaryToServer(diaryToUpload, getIdToken);
 
+      let diaryToSave = updatedDiary;
+      if (updatedDiary.id !== originalId) {
+        const existingTargetRow = await getLocalDiaryById(updatedDiary.id).catch(() => null);
+        if (existingTargetRow) {
+          diaryToSave = pickBetterDiary(updatedDiary, existingTargetRow).winner;
+          diaryToSave = {
+            ...diaryToSave,
+            id: updatedDiary.id,
+            localSyncStatus: 'synced',
+            isModified: false,
+          };
+        }
+        await deleteLocalDiary(originalId).catch(() => {});
+      }
+
       const localEntryChanged =
-        updatedDiary.id !== originalId ||
-        updatedDiary.updatedAt !== diary.updatedAt ||
-        updatedDiary.localSyncStatus !== diary.localSyncStatus ||
-        updatedDiary.hasSubcollectionPhotos !== diary.hasSubcollectionPhotos ||
-        updatedDiary.photos !== diary.photos;
+        diaryToSave.id !== originalId ||
+        diaryToSave.updatedAt !== diary.updatedAt ||
+        diaryToSave.localSyncStatus !== diary.localSyncStatus ||
+        diaryToSave.hasSubcollectionPhotos !== diary.hasSubcollectionPhotos ||
+        diaryToSave.photos !== diary.photos;
 
       if (localEntryChanged) {
-        if (updatedDiary.id !== originalId) {
-          await deleteLocalDiary(originalId).catch(() => {});
-        }
-        await saveLocalDiary(updatedDiary);
+        await saveLocalDiary(diaryToSave);
         setDiaries((prev) =>
-          sortDiariesDescending(prev.map((d) => (d.id === originalId ? updatedDiary : d)))
+          sortDiariesDescending(
+            deduplicateDiaries(prev.map((d) => (d.id === originalId ? diaryToSave : d))).deduplicated
+          )
         );
         if (selectedDiary?.id === originalId) {
-          setSelectedDiary(updatedDiary);
+          setSelectedDiary(diaryToSave);
         }
       }
+
+      const syncedTs = Number(diaryToSave.updatedAt) || Number(diaryToSave.createdAt) || 0;
+      sessionAttemptedAutoPushRef.current.set(meta.id, {
+        updatedAt: syncedTs,
+        until: Date.now() + 300_000,
+      });
+      syncEpochRef.current += 1;
 
       setServerMetaMap((prev) => {
         const next = {
@@ -1255,6 +1793,12 @@ export default function App() {
       pendingLocalActionRef.current = null;
     }
   }, [canEditLocal, isLoginModalOpen]);
+
+  useEffect(() => {
+    if (viewMode === 'kml' && !canEditLocal && !isAdmin) {
+      setViewMode('blog');
+    }
+  }, [viewMode, canEditLocal, isAdmin]);
 
   const runAutoLocationDiaryCheck = async (source: 'auto' | 'manual' = 'auto') => {
     if (!canEditLocalRef.current || isAutoDiaryRunningRef.current) return;
@@ -1344,6 +1888,7 @@ export default function App() {
 
       const autoEntry: DiaryEntry = {
         id: `diary-${nowMs}`,
+        categoryId: getSelectedCategoryIds(categorySelectionRef.current)[0] || null,
         date: dateStr,
         time: timeStr,
         title: `[자동 기록] ${placeLabel} (${timeStr})`,
@@ -1558,6 +2103,42 @@ export default function App() {
     };
   }, [canEditLocal, autoDiarySettings.enabled, autoDiarySettings.backgroundKeepAlive]);
 
+  // Poll GPS every 10 seconds while at least one KML route is marked visible ("표시")
+  const hasVisibleKml = useMemo(
+    () => kmlFiles.some((item) => item.visibleOnMap),
+    [kmlFiles]
+  );
+  useEffect(() => {
+    if (!hasVisibleKml || !('geolocation' in navigator)) return;
+    let disposed = false;
+    let inFlight = false;
+
+    const checkGps = async () => {
+      if (disposed || inFlight || document.visibilityState === 'hidden') return;
+      inFlight = true;
+      try {
+        const pos = await getCurrentGpsPositionFast(5000);
+        if (!disposed) {
+          latestWatchedGpsRef.current = pos;
+          saveLastKnownGps(pos);
+        }
+      } catch {
+      } finally {
+        inFlight = false;
+      }
+    };
+
+    void checkGps();
+    const timer = window.setInterval(() => {
+      void checkGps();
+    }, 10_000);
+
+    return () => {
+      disposed = true;
+      window.clearInterval(timer);
+    };
+  }, [hasVisibleKml]);
+
   // Background audio + Web Lock keep-alive so timers & GPS continue across app switches / screen-off
   useEffect(() => {
     if (!canEditLocal || !autoDiarySettings.enabled || autoDiarySettings.backgroundKeepAlive === false) {
@@ -1573,6 +2154,9 @@ export default function App() {
       setIsKeepAliveBlockedByAutoplay(blockedByAutoplay);
     });
     bgKeepAliveRef.current = controller;
+    if (isEditorOpenRef.current) {
+      controller.setSuspended(true);
+    }
     controller.start().catch(() => {});
 
     return () => {
@@ -1585,6 +2169,10 @@ export default function App() {
     };
   }, [canEditLocal, autoDiarySettings.enabled, autoDiarySettings.backgroundKeepAlive]);
 
+  useEffect(() => {
+    bgKeepAliveRef.current?.setSuspended(isEditorOpen);
+  }, [isEditorOpen]);
+
   // Dedicated Web Worker + exact setTimeout + freeze/resume IDB reconciliation for background auto-diary execution
   useEffect(() => {
     if (!canEditLocal || !autoDiarySettings.enabled) {
@@ -1595,6 +2183,9 @@ export default function App() {
 
     const reconcileBackgroundAutoSaves = async (): Promise<void> => {
       try {
+        if (isAutoPushingRef.current || inFlightUploadIdsRef.current.size > 0) {
+          return;
+        }
         const [idbDiaries, idbSettings] = await Promise.all([
           getAllLocalDiaries().catch(() => []),
           getLocalMeta<{ lastAutoDiaryAt?: number | null; nextAutoDiaryAt?: number | null }>(
@@ -1602,9 +2193,11 @@ export default function App() {
           ).catch(() => null),
         ]);
 
-        if (idbDiaries.length > 0) {
+        if (idbDiaries.length > 0 && !isAutoPushingRef.current && inFlightUploadIdsRef.current.size === 0) {
           const currentIds = new Set(diariesRef.current.map((d) => d.id));
-          const swAdded = idbDiaries.filter((d) => !currentIds.has(d.id));
+          const swAdded = idbDiaries.filter(
+            (d) => !currentIds.has(d.id) && !inFlightUploadIdsRef.current.has(d.id)
+          );
           if (swAdded.length > 0) {
             const merged = sortDiariesDescending(
               deduplicateDiaries([...swAdded, ...diariesRef.current]).deduplicated
@@ -1662,7 +2255,9 @@ export default function App() {
           runAutoLocationDiaryCheck('auto');
         }
       } else {
-        bgKeepAliveRef.current?.unlockFromGesture();
+        if (!isEditorOpenRef.current) {
+          bgKeepAliveRef.current?.unlockFromGesture();
+        }
         reconcileBackgroundAutoSaves().then(checkDue);
       }
     };
@@ -1678,7 +2273,9 @@ export default function App() {
       }
     };
     const onFocusOrOnline = () => {
-      bgKeepAliveRef.current?.unlockFromGesture();
+      if (!isEditorOpenRef.current) {
+        bgKeepAliveRef.current?.unlockFromGesture();
+      }
       reconcileBackgroundAutoSaves().then(checkDue);
     };
     const onServiceWorkerMessage = (event: MessageEvent) => {
@@ -1751,6 +2348,9 @@ export default function App() {
     }
 
     isAutoPushingRef.current = true;
+    syncEpochRef.current += 1;
+    failedAutoPushCooldownRef.current.clear();
+    sessionAttemptedAutoPushRef.current.clear();
     try {
       await syncPendingDeletesWithServer();
 
@@ -1812,11 +2412,27 @@ export default function App() {
         inFlightUploadIdsRef.current.add(originalId);
         try {
           const { updatedDiary, meta } = await upsertDiaryToServer(target, getIdToken);
+          let diaryToSave = updatedDiary;
           if (updatedDiary.id !== originalId) {
+            const existingTargetRow = await getLocalDiaryById(updatedDiary.id).catch(() => null);
+            if (existingTargetRow) {
+              diaryToSave = pickBetterDiary(updatedDiary, existingTargetRow).winner;
+              diaryToSave = {
+                ...diaryToSave,
+                id: updatedDiary.id,
+                localSyncStatus: 'synced',
+                isModified: false,
+              };
+            }
             await deleteLocalDiary(originalId).catch(() => {});
           }
-          await saveLocalDiary(updatedDiary);
+          await saveLocalDiary(diaryToSave);
           updatedMetaMap[meta.id] = meta;
+          const syncedTs = Number(diaryToSave.updatedAt) || Number(diaryToSave.createdAt) || 0;
+          sessionAttemptedAutoPushRef.current.set(meta.id, {
+            updatedAt: syncedTs,
+            until: Date.now() + 300_000,
+          });
           uploaded++;
         } catch (err) {
           console.error(`Batch upload failed for ${target.id}:`, err);
@@ -1826,6 +2442,7 @@ export default function App() {
         }
       }
 
+      syncEpochRef.current += 1;
       saveCachedServerMetaMap(updatedMetaMap);
       setServerMetaMap(updatedMetaMap);
       setHasLoadedServerMeta(true);
@@ -1843,10 +2460,31 @@ export default function App() {
       return { uploaded, skipped: diaries.length - total, failed };
     } finally {
       isAutoPushingRef.current = false;
+      lastAutoPushFinishedAtRef.current = Date.now();
     }
   };
 
-  const serverDiariesCount = hasLoadedServerMeta ? Object.keys(serverMetaMap).length : null;
+  const activeCategoryFilterId =
+    categorySelection.filterMode === 'category'
+      ? getSelectedCategoryIds(categorySelection)[0] || null
+      : null;
+
+  const localDiariesCount = useMemo(() => {
+    if (!activeCategoryFilterId) return diaries.length;
+    return diaries.filter((d) => d.categoryId === activeCategoryFilterId).length;
+  }, [diaries, activeCategoryFilterId]);
+
+  const serverDiariesCount = useMemo(() => {
+    if (!hasLoadedServerMeta) return null;
+    const metas = Object.values(serverMetaMap) as ServerDiaryMeta[];
+    if (!activeCategoryFilterId) return metas.length;
+    const localCategoryById = new Map<string, string | null | undefined>();
+    diaries.forEach((d) => localCategoryById.set(d.id, d.categoryId));
+    return metas.filter((meta) => {
+      const catId = meta.categoryId !== undefined ? meta.categoryId : localCategoryById.get(meta.id);
+      return catId === activeCategoryFilterId;
+    }).length;
+  }, [hasLoadedServerMeta, serverMetaMap, activeCategoryFilterId, diaries]);
 
   const handleExportWithOptions = async (options: ExportOptions) => {
     let sourceDiaries = diaries;
@@ -1892,7 +2530,7 @@ export default function App() {
   };
 
   return (
-    <div className="flex flex-col flex-1 bg-stone-100 dark:bg-stone-950 text-stone-900 dark:text-stone-100 font-sans selection:bg-amber-200 selection:text-amber-900 dark:selection:bg-amber-700 dark:selection:text-amber-50 overflow-x-hidden pt-[90px] sm:pt-[100px] transition-colors duration-200">
+    <div className="flex flex-col flex-1 bg-stone-100 dark:bg-stone-950 text-stone-900 dark:text-stone-100 font-sans selection:bg-amber-200 selection:text-amber-900 dark:selection:bg-amber-700 dark:selection:text-amber-50 overflow-x-hidden pt-[96px] sm:pt-[106px] transition-colors duration-200">
       <Navbar
         viewMode={viewMode}
         onViewModeChange={setViewMode}
@@ -1910,7 +2548,8 @@ export default function App() {
           }
         }}
         onOpenHelp={() => setIsHelpModalOpen(true)}
-        totalDiariesCount={diaries.length}
+        totalDiariesCount={localDiariesCount}
+        totalKmlCount={kmlFiles.length}
         serverDiariesCount={serverDiariesCount}
         isServerOnline={isServerOnline}
         isQuotaExceeded={false}
@@ -1922,10 +2561,16 @@ export default function App() {
         isBackgroundKeepAliveActive={isBackgroundKeepAliveActive}
         isKeepAliveBlockedByAutoplay={isKeepAliveBlockedByAutoplay}
         onUnlockKeepAlive={() => bgKeepAliveRef.current?.unlockFromGesture()}
+        categories={blogCategories}
+        selectedCategory={selectedBlogCategory}
+        categorySelection={categorySelection}
+        onOpenCategoryModal={() => setIsCategoryModalOpen(true)}
+        siteSettings={siteSettings}
+        onOpenSiteSettings={() => setIsSiteSettingsOpen(true)}
       />
 
       <main className="flex-1 w-full max-w-7xl mx-auto px-2 sm:px-3 lg:px-4 py-3 sm:py-4">
-        {viewMode !== 'map' && (
+        {viewMode === 'blog' && (
           <div className="mb-3 rounded-2xl bg-gradient-to-r from-stone-900 via-stone-800 to-amber-950 text-white px-4 py-2 sm:px-5 sm:py-2.5 shadow-xl relative overflow-hidden border border-stone-800 shrink-0">
             <div className="absolute -right-12 -top-12 w-64 h-64 rounded-full bg-amber-600/10 blur-3xl pointer-events-none" />
             <div className="relative z-10 w-full flex flex-col md:flex-row items-start md:items-center justify-between gap-2 sm:gap-3">
@@ -1934,7 +2579,9 @@ export default function App() {
                   <Compass className="w-3.5 h-3.5" />
                   <span>{t('heroTag')}</span>
                 </div>
-                <p className="text-xs sm:text-sm text-stone-300 leading-snug max-w-2xl">{t('heroDescription')}</p>
+                <p className="text-xs sm:text-sm text-stone-300 leading-snug max-w-2xl">
+                  {siteSettings.blogDescription?.trim() || t('heroDescription')}
+                </p>
               </div>
               <div
                 className="flex items-center gap-3.5 bg-stone-900/90 backdrop-blur-md px-4 py-1.5 sm:py-2 rounded-xl border border-white/15 shadow-xl shrink-0 w-full md:w-auto"
@@ -1969,6 +2616,13 @@ export default function App() {
             onDeleteDiary={handleRequestDeleteDiary}
             onViewOnMap={(d) => { setFocusedMapDiaryId(d.id); setViewMode('map'); }}
             onOpenNewDiary={handleRequestNewDiary}
+            kmlCount={kmlFiles.length}
+            onOpenKmlView={() => setViewMode('kml')}
+            categories={blogCategories}
+            categorySelection={categorySelection}
+            onUpdateCategorySelection={handleApplyCategorySelection}
+            onOpenCategoryModal={() => setIsCategoryModalOpen(true)}
+            canManageCategories={canEditLocal || isAdmin}
           />
         )}
 
@@ -1977,6 +2631,34 @@ export default function App() {
             diaries={diaries}
             onSelectDiary={handleSelectDiary}
             selectedDiaryId={focusedMapDiaryId}
+            kmlFiles={kmlFiles}
+            focusedKmlId={focusedKmlId}
+            onClearFocusedKml={() => setFocusedKmlId(null)}
+            canManageKml={canEditLocal || isAdmin}
+            onToggleKmlVisibility={(kmlId, visible) =>
+              handleUpdateKmlMeta(kmlId, { visibleOnMap: visible, updatedAt: Date.now() })
+            }
+            onSaveKml={handleSaveKmlFile}
+            onDownloadKml={handleDownloadKmlFromMap}
+            onDeleteKml={handleDeleteKmlFile}
+            onImportKmlFiles={canEditLocal || isAdmin ? handleImportKmlFilesFromMap : undefined}
+            onOpenKmlManager={canEditLocal || isAdmin ? () => setViewMode('kml') : undefined}
+          />
+        )}
+
+        {viewMode === 'kml' && (canEditLocal || isAdmin) && (
+          <KmlFilesView
+            diaries={diaries}
+            kmlFiles={kmlFiles}
+            canManageKml={canEditLocal || isAdmin}
+            onSaveKml={handleSaveKmlFile}
+            onUpdateKmlMeta={handleUpdateKmlMeta}
+            onDeleteKml={handleDeleteKmlFile}
+            onOpenOnMap={(kmlId) => {
+              setFocusedKmlId(kmlId);
+              setViewMode('map');
+            }}
+            onRequireLogin={(reason) => openLoginModal(reason, 'local')}
           />
         )}
       </main>
@@ -1984,7 +2666,9 @@ export default function App() {
       <footer className="shrink-0 bg-stone-900 dark:bg-stone-900/95 text-stone-300 border-t border-stone-800 py-3 sm:py-3.5 shadow-md mt-auto">
         <div className="max-w-7xl mx-auto px-2 sm:px-3 lg:px-4 flex items-center justify-between gap-3 text-xs">
           <div className="flex items-center gap-2 min-w-0">
-            <span className="font-bold text-white tracking-tight truncate">{t('appTitle')}</span>
+            <span className="font-bold text-white tracking-tight truncate">
+              {siteSettings.blogTitle?.trim() || t('appTitle')}
+            </span>
             <span className="hidden sm:inline text-stone-600">•</span>
             <span className="hidden sm:inline text-stone-400 truncate">{t('footerArchive')}</span>
           </div>
@@ -1998,6 +2682,8 @@ export default function App() {
         onClose={() => { setIsEditorOpen(false); setEditingDiary(null); }}
         onSave={handleSaveDiary}
         initialEntry={editingDiary}
+        categories={blogCategories}
+        selectedCategoryIds={getSelectedCategoryIds(categorySelection)}
       />
       <DiaryDetailModal
         isOpen={!!selectedDiary}
@@ -2087,6 +2773,7 @@ export default function App() {
       <DataManagementModal 
         isOpen={isExportModalOpen && (canEditLocal || isAdmin)} 
         initialTab={dataModalInitialTab}
+        isAdmin={isAdmin}
         onClose={() => {
           setIsExportModalOpen(false);
           setDataModalInitialTab('export');
@@ -2106,6 +2793,48 @@ export default function App() {
         excludedDistanceCount={
           diaries.filter((d) => (d.location?.includeInDistance ?? d.includeInDistance ?? true) === false).length
         }
+        onDownloadSourceZip={async () => {
+          if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+            throw new Error('오프라인 상태에서는 서버에서 소스 파일 ZIP을 내려받을 수 없습니다.');
+          }
+          if (!isAdminRef.current) {
+            openLoginModal(
+              '앱 소스 파일 ZIP 다운로드는 Google 관리자 로그인 후 이용할 수 있습니다.',
+              'admin'
+            );
+            return;
+          }
+          const token = await getIdToken();
+          if (!token) {
+            openLoginModal('관리자 인증 토큰이 필요합니다. 다시 로그인해 주세요.', 'admin');
+            return;
+          }
+          const response = await fetch('/api/admin/source-zip', {
+            method: 'GET',
+            headers: {
+              Authorization: `Bearer ${token}`,
+            },
+          });
+          if (!response.ok) {
+            const errJson = await response.json().catch(() => null);
+            throw new Error(errJson?.error || `소스 ZIP 다운로드 실패 (${response.status})`);
+          }
+          const blob = await response.blob();
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          const dateStamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+          a.href = url;
+          a.download = `hills-blog-source-${dateStamp}.zip`;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+          setToastMessage({
+            text: '프로젝트 소스 파일 ZIP 다운로드를 시작했습니다.',
+            type: 'success',
+          });
+          setTimeout(() => setToastMessage(null), 3500);
+        }}
         onBatchUploadToServer={handleBatchUploadAllToServer}
         onIncludeAllInDistance={async () => {
           const result = await ensureAllDiariesIncludedInDistance(serverMetaMap, { force: true });
@@ -2179,6 +2908,11 @@ export default function App() {
           }
 
           if (toSave.length > 0) {
+            syncEpochRef.current += 1;
+            for (const item of toSave) {
+              failedAutoPushCooldownRef.current.delete(item.id);
+              sessionAttemptedAutoPushRef.current.delete(item.id);
+            }
             const { deduplicated: uniqueBatch } = deduplicateDiaries(toSave);
             await saveMultipleLocalDiaries(uniqueBatch, true);
             const fresh = await getAllLocalDiaries();
@@ -2247,6 +2981,9 @@ export default function App() {
         isOpen={isDistanceModalOpen && (canEditLocal || isAdmin)}
         onClose={() => setIsDistanceModalOpen(false)}
         diaries={diaries}
+        categories={blogCategories}
+        filterMode={categorySelection.filterMode}
+        selectedCategoryIds={getSelectedCategoryIds(categorySelection)}
         onSelectDiary={(d) => handleSelectDiary(d)}
         onViewOnMap={(d) => {
           setFocusedMapDiaryId(d.id);
@@ -2256,6 +2993,26 @@ export default function App() {
       <AppHelpModal
         isOpen={isHelpModalOpen}
         onClose={() => setIsHelpModalOpen(false)}
+      />
+      <BlogCategoryModal
+        isOpen={isCategoryModalOpen}
+        onClose={() => setIsCategoryModalOpen(false)}
+        categories={blogCategories}
+        diaries={diaries}
+        selection={categorySelection}
+        canManage={canEditLocal || isAdmin}
+        isAdmin={isAdmin}
+        onApplySelection={handleApplyCategorySelection}
+        onSaveCategory={handleSaveBlogCategory}
+        onDeleteCategory={handleDeleteBlogCategory}
+      />
+      <SiteSettingsModal
+        isOpen={isSiteSettingsOpen}
+        onClose={() => setIsSiteSettingsOpen(false)}
+        settings={siteSettings}
+        defaultTitle={t('appTitle')}
+        defaultDescription={t('heroDescription')}
+        onSave={handleSaveSiteSettings}
       />
       <LoginModal />
 

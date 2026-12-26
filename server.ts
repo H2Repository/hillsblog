@@ -22,6 +22,21 @@ import {
   upsertDiaryPhotoBinaryForUser,
   type UpsertDiaryInput,
 } from './src/db/diaries.ts';
+import {
+  deleteKmlFileForUser,
+  getPublicKmlFilesForUser,
+  patchKmlFileForUser,
+  upsertKmlFileForUser,
+} from './src/db/kml.ts';
+import {
+  deleteBlogCategoryForUser,
+  getPublicBlogCategoriesForUser,
+  upsertBlogCategoryForUser,
+} from './src/db/categories.ts';
+import {
+  getSiteSettingsForUser,
+  upsertSiteSettingsForUser,
+} from './src/db/siteSettings.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -42,6 +57,7 @@ const MAX_NORMALIZE_IMAGE_BYTES = 20 * 1024 * 1024; // 20MB cap for raw HEIC/TIF
 const ALLOWED_VISIT_REACTIONS = new Set(['👣', '❤️', '👏', '📷', '✨']);
 const visitRateBuckets = new Map<string, number[]>();
 const normalizeRateBuckets = new Map<string, number[]>();
+const sourceZipRateBuckets = new Map<string, number[]>();
 
 function isRateLimited(
   buckets: Map<string, number[]>,
@@ -101,6 +117,105 @@ async function startServer() {
     } catch (error: any) {
       console.error('GET /api/auth/me failed:', error);
       res.status(500).json({ error: error?.message || '관리자 권한 확인 실패' });
+    }
+  });
+
+  // Admin-only: download clean project source files as a ZIP archive (e.g., for Flutter porting)
+  app.get('/api/admin/source-zip', requireAuth, requireAdmin, async (req: AuthRequest, res) => {
+    try {
+      const uid = req.user?.uid || 'unknown';
+      if (isRateLimited(sourceZipRateBuckets, uid, 5 * 60 * 1000, 10)) {
+        res.status(429).json({ error: '소스 다운로드 요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.' });
+        return;
+      }
+
+      const projectRoot = path.resolve(__dirname);
+      const { default: JSZip } = await import('jszip');
+      const zip = new JSZip();
+
+      const ALLOWED_ROOT_FILES = [
+        'index.html',
+        'package.json',
+        'tsconfig.json',
+        'vite.config.ts',
+        'server.ts',
+        'README.md',
+        'metadata.json',
+        'firebase-applet-config.json',
+        'firebase-blueprint.json',
+        'firestore.rules',
+        '.env.example',
+        '.gitignore',
+      ];
+      const ALLOWED_SOURCE_DIRS = ['src', 'public', 'scripts'];
+      const EXCLUDED_DIR_NAMES = new Set(['node_modules', 'dist', '.git', '.aistudio', 'aistudio']);
+      const MAX_SINGLE_FILE_BYTES = 10 * 1024 * 1024;
+      const MAX_FILES_COUNT = 1000;
+      let addedFilesCount = 0;
+
+      const addSafeFile = (absPath: string, zipRelativePath: string) => {
+        if (addedFilesCount >= MAX_FILES_COUNT) return;
+        const resolved = path.resolve(absPath);
+        if (!resolved.startsWith(projectRoot + path.sep)) return;
+        const stat = fs.lstatSync(resolved);
+        if (!stat.isFile() || stat.isSymbolicLink()) return;
+        if (stat.size > MAX_SINGLE_FILE_BYTES) return;
+        zip.file(zipRelativePath.split(path.sep).join('/'), fs.readFileSync(resolved));
+        addedFilesCount += 1;
+      };
+
+      const walkDir = (absDir: string, relDir: string) => {
+        const resolvedDir = path.resolve(absDir);
+        if (!resolvedDir.startsWith(projectRoot + path.sep)) return;
+        if (!fs.existsSync(resolvedDir)) return;
+        const entries = fs.readdirSync(resolvedDir, { withFileTypes: true });
+        for (const entry of entries) {
+          if (addedFilesCount >= MAX_FILES_COUNT) break;
+          if (entry.isSymbolicLink()) continue;
+          const name = entry.name;
+          if (EXCLUDED_DIR_NAMES.has(name)) continue;
+          if (name === '.DS_Store' || name.startsWith('.env')) continue;
+          const childAbs = path.join(resolvedDir, name);
+          const childRel = path.join(relDir, name);
+          if (entry.isDirectory()) {
+            // Skip chat attachment screenshots folder under public/assets/aistudio
+            if (childRel.split(path.sep).join('/') === 'public/assets/aistudio') continue;
+            walkDir(childAbs, childRel);
+          } else if (entry.isFile()) {
+            if (/\.(zip|log|sh)$/i.test(name)) continue;
+            addSafeFile(childAbs, childRel);
+          }
+        }
+      };
+
+      for (const fileName of ALLOWED_ROOT_FILES) {
+        const candidate = path.join(projectRoot, fileName);
+        if (fs.existsSync(candidate)) {
+          addSafeFile(candidate, fileName);
+        }
+      }
+
+      for (const dirName of ALLOWED_SOURCE_DIRS) {
+        const candidateDir = path.join(projectRoot, dirName);
+        if (fs.existsSync(candidateDir)) {
+          walkDir(candidateDir, dirName);
+        }
+      }
+
+      const zipBuffer = await zip.generateAsync({
+        type: 'nodebuffer',
+        compression: 'DEFLATE',
+        compressionOptions: { level: 6 },
+      });
+
+      const dateStamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+      res.setHeader('Content-Type', 'application/zip');
+      res.setHeader('Content-Disposition', `attachment; filename="hills-blog-source-${dateStamp}.zip"`);
+      res.setHeader('Cache-Control', 'no-store');
+      res.send(zipBuffer);
+    } catch (error: any) {
+      console.error('GET /api/admin/source-zip failed:', error);
+      res.status(500).json({ error: error?.message || '소스 파일 압축 생성에 실패했습니다.' });
     }
   });
 
@@ -845,6 +960,265 @@ async function startServer() {
     }
   });
 
+  // Public read-only: list saved KML files for blog owner
+  app.get('/api/kml', async (_req, res) => {
+    try {
+      const ownerId = await getPublicBlogOwnerUserId();
+      if (!ownerId) {
+        res.json({ kmlFiles: [] });
+        return;
+      }
+      const list = await getPublicKmlFilesForUser(ownerId);
+      res.json({ kmlFiles: list });
+    } catch (error: any) {
+      console.error('GET /api/kml failed:', error);
+      res.status(500).json({ error: error?.message || 'KML 목록 조회 실패' });
+    }
+  });
+
+  // Admin-only: upsert a KML file
+  app.put('/api/kml/:kmlId', requireAuth, requireAdmin, async (req: AuthRequest, res) => {
+    try {
+      const uid = req.user?.uid;
+      if (!uid) {
+        res.status(401).json({ error: '인증 정보가 없습니다.' });
+        return;
+      }
+      const kmlId = String(req.params.kmlId || '').trim();
+      if (!kmlId || kmlId.length > 128) {
+        res.status(400).json({ error: '유효하지 않은 KML ID입니다.' });
+        return;
+      }
+      const body = req.body || {};
+      const kmlContent = typeof body.kmlContent === 'string' ? body.kmlContent : '';
+      if (!kmlContent.trim() || Buffer.byteLength(kmlContent, 'utf8') > 6 * 1024 * 1024) {
+        res.status(400).json({ error: '유효하지 않거나 용량을 초과한 KML 내용입니다.' });
+        return;
+      }
+      const dbUser = await getOrCreateUser(uid, req.user?.email || '');
+      const saved = await upsertKmlFileForUser(dbUser.id, {
+        id: kmlId,
+        name: String(body.name || 'KML 지도').slice(0, 180),
+        fileName: String(body.fileName || 'map.kml').slice(0, 200),
+        country: String(body.country || '기타 지역').slice(0, 80),
+        countryCode: String(body.countryCode || 'OTHER').slice(0, 16),
+        sourceType: body.sourceType === 'country_export' ? 'country_export' : 'uploaded',
+        kmlContent,
+        pointsCount: Number(body.pointsCount || 0),
+        linesCount: Number(body.linesCount || 0),
+        byteSize: Number(body.byteSize || Buffer.byteLength(kmlContent, 'utf8')),
+        visibleOnMap: body.visibleOnMap !== false,
+        downloadCount: Number(body.downloadCount || 0),
+        lastDownloadedAt:
+          body.lastDownloadedAt !== undefined && body.lastDownloadedAt !== null
+            ? Number(body.lastDownloadedAt)
+            : null,
+        createdAt: Number(body.createdAt || Date.now()),
+        updatedAt: Number(body.updatedAt || Date.now()),
+      });
+      res.json({ ok: true, kmlFile: saved });
+    } catch (error: any) {
+      console.error('PUT /api/kml/:kmlId failed:', error);
+      res.status(500).json({ error: error?.message || 'KML 저장 실패' });
+    }
+  });
+
+  // Admin-only: patch KML metadata (visibility, download count, country)
+  app.patch('/api/kml/:kmlId', requireAuth, requireAdmin, async (req: AuthRequest, res) => {
+    try {
+      const uid = req.user?.uid;
+      if (!uid) {
+        res.status(401).json({ error: '인증 정보가 없습니다.' });
+        return;
+      }
+      const kmlId = String(req.params.kmlId || '').trim();
+      if (!kmlId || kmlId.length > 128) {
+        res.status(400).json({ error: '유효하지 않은 KML ID입니다.' });
+        return;
+      }
+      const body = req.body || {};
+      const dbUser = await getOrCreateUser(uid, req.user?.email || '');
+      const updated = await patchKmlFileForUser(dbUser.id, kmlId, {
+        visibleOnMap: typeof body.visibleOnMap === 'boolean' ? body.visibleOnMap : undefined,
+        downloadCount:
+          typeof body.downloadCount === 'number' && Number.isFinite(body.downloadCount)
+            ? body.downloadCount
+            : undefined,
+        lastDownloadedAt:
+          body.lastDownloadedAt === null || typeof body.lastDownloadedAt === 'number'
+            ? body.lastDownloadedAt
+            : undefined,
+        country: typeof body.country === 'string' ? body.country.slice(0, 80) : undefined,
+        countryCode: typeof body.countryCode === 'string' ? body.countryCode.slice(0, 16) : undefined,
+        name: typeof body.name === 'string' ? body.name.slice(0, 180) : undefined,
+        updatedAt:
+          typeof body.updatedAt === 'number' && Number.isFinite(body.updatedAt)
+            ? body.updatedAt
+            : Date.now(),
+      });
+      if (!updated) {
+        res.status(404).json({ error: 'KML 파일을 찾을 수 없습니다.' });
+        return;
+      }
+      res.json({ ok: true, kmlFile: updated });
+    } catch (error: any) {
+      console.error('PATCH /api/kml/:kmlId failed:', error);
+      res.status(500).json({ error: error?.message || 'KML 정보 수정 실패' });
+    }
+  });
+
+  // Admin-only: delete a KML file
+  app.delete('/api/kml/:kmlId', requireAuth, requireAdmin, async (req: AuthRequest, res) => {
+    try {
+      const uid = req.user?.uid;
+      if (!uid) {
+        res.status(401).json({ error: '인증 정보가 없습니다.' });
+        return;
+      }
+      const kmlId = String(req.params.kmlId || '').trim();
+      if (!kmlId || kmlId.length > 128) {
+        res.status(400).json({ error: '유효하지 않은 KML ID입니다.' });
+        return;
+      }
+      const dbUser = await getOrCreateUser(uid, req.user?.email || '');
+      const deleted = await deleteKmlFileForUser(dbUser.id, kmlId);
+      if (!deleted) {
+        res.status(404).json({ error: '삭제할 KML 파일을 찾을 수 없습니다.' });
+        return;
+      }
+      res.json({ ok: true, deletedId: kmlId });
+    } catch (error: any) {
+      console.error('DELETE /api/kml/:kmlId failed:', error);
+      res.status(500).json({ error: error?.message || 'KML 삭제 실패' });
+    }
+  });
+
+  // Public read-only: list saved blog categories for blog owner
+  app.get('/api/categories', async (_req, res) => {
+    try {
+      const ownerId = await getPublicBlogOwnerUserId();
+      if (!ownerId) {
+        res.json({ categories: [] });
+        return;
+      }
+      const list = await getPublicBlogCategoriesForUser(ownerId);
+      res.json({ categories: list });
+    } catch (error: any) {
+      console.error('GET /api/categories failed:', error);
+      res.status(500).json({ error: error?.message || '블로그 분류 조회 실패' });
+    }
+  });
+
+  // Admin-only: upsert a blog category (concept HTML is sanitized inside repository)
+  app.put('/api/categories/:categoryId', requireAuth, requireAdmin, async (req: AuthRequest, res) => {
+    try {
+      const uid = req.user?.uid;
+      if (!uid) {
+        res.status(401).json({ error: '인증 정보가 없습니다.' });
+        return;
+      }
+      const categoryId = String(req.params.categoryId || '').trim();
+      if (!categoryId || categoryId.length > 128) {
+        res.status(400).json({ error: '유효하지 않은 분류 ID입니다.' });
+        return;
+      }
+      const body = req.body || {};
+      const conceptHtml = typeof body.conceptHtml === 'string' ? body.conceptHtml : '';
+      if (Buffer.byteLength(conceptHtml, 'utf8') > 512 * 1024) {
+        res.status(400).json({ error: '분류 컨셉 HTML 용량이 너무 큽니다. (최대 512KB)' });
+        return;
+      }
+      const dbUser = await getOrCreateUser(uid, req.user?.email || '');
+      const saved = await upsertBlogCategoryForUser(dbUser.id, {
+        id: categoryId,
+        code: String(body.code || '').slice(0, 40),
+        tripDate: String(body.tripDate || ''),
+        endDate: body.endDate ? String(body.endDate) : null,
+        title: String(body.title || '').slice(0, 120),
+        conceptHtml,
+        createdAt: Number(body.createdAt || Date.now()),
+        updatedAt: Number(body.updatedAt || Date.now()),
+      });
+      res.json({ ok: true, category: saved });
+    } catch (error: any) {
+      console.error('PUT /api/categories/:categoryId failed:', error);
+      const status =
+        error?.message === '다른 사용자의 블로그 분류를 수정할 수 없습니다.'
+          ? 403
+          : error?.message?.includes('유효한') || error?.message?.includes('입력해')
+            ? 400
+            : 500;
+      res.status(status).json({ error: error?.message || '블로그 분류 저장 실패' });
+    }
+  });
+
+  // Admin-only: delete a blog category (linked diaries keep existing data with category_id set to NULL)
+  app.delete('/api/categories/:categoryId', requireAuth, requireAdmin, async (req: AuthRequest, res) => {
+    try {
+      const uid = req.user?.uid;
+      if (!uid) {
+        res.status(401).json({ error: '인증 정보가 없습니다.' });
+        return;
+      }
+      const categoryId = String(req.params.categoryId || '').trim();
+      if (!categoryId || categoryId.length > 128) {
+        res.status(400).json({ error: '유효하지 않은 분류 ID입니다.' });
+        return;
+      }
+      const dbUser = await getOrCreateUser(uid, req.user?.email || '');
+      const deleted = await deleteBlogCategoryForUser(dbUser.id, categoryId);
+      if (!deleted) {
+        res.status(404).json({ error: '삭제할 블로그 분류를 찾을 수 없습니다.' });
+        return;
+      }
+      res.json({ ok: true, deletedId: categoryId });
+    } catch (error: any) {
+      console.error('DELETE /api/categories/:categoryId failed:', error);
+      res.status(500).json({ error: error?.message || '블로그 분류 삭제 실패' });
+    }
+  });
+
+  // Public read-only: get site logo PNG, blog title, and blog description
+  app.get('/api/site-settings', async (_req, res) => {
+    try {
+      const ownerId = await getPublicBlogOwnerUserId();
+      if (!ownerId) {
+        res.json({ settings: null });
+        return;
+      }
+      const settings = await getSiteSettingsForUser(ownerId);
+      res.json({ settings });
+    } catch (error: any) {
+      console.error('GET /api/site-settings failed:', error);
+      res.status(500).json({ error: error?.message || '화면 설정 조회 실패' });
+    }
+  });
+
+  // Admin-only: save site logo PNG, blog title, and blog description
+  app.put('/api/site-settings', requireAuth, requireAdmin, async (req: AuthRequest, res) => {
+    try {
+      const uid = req.user?.uid;
+      if (!uid) {
+        res.status(401).json({ error: '인증 정보가 없습니다.' });
+        return;
+      }
+      const dbUser = await getOrCreateUser(uid, req.user?.email || '');
+      const body = req.body || {};
+      const saved = await upsertSiteSettingsForUser(dbUser.id, {
+        blogTitle: body.blogTitle,
+        blogDescription: body.blogDescription,
+        logoDataUrl: body.logoDataUrl,
+        updatedAt: body.updatedAt,
+      });
+      res.json({ ok: true, settings: saved });
+    } catch (error: any) {
+      console.error('PUT /api/site-settings failed:', error);
+      const status =
+        error?.message?.includes('PNG') || error?.message?.includes('로고') ? 400 : 500;
+      res.status(status).json({ error: error?.message || '화면 설정 저장 실패' });
+    }
+  });
+
   // Always return structured JSON on /api body-parser or route errors (e.g. 413 PayloadTooLargeError)
   app.use('/api', (err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
     const status = Number(err?.status || err?.statusCode) || 500;
@@ -882,7 +1256,11 @@ self.addEventListener('activate', function (event) {
   event.waitUntil((async function () {
     try {
       var keys = await caches.keys();
-      await Promise.all(keys.map(function (k) { return caches.delete(k); }));
+      await Promise.all(
+        keys
+          .filter(function (k) { return String(k).indexOf('osm-tile-cache') !== 0; })
+          .map(function (k) { return caches.delete(k); })
+      );
     } catch (e) {}
     try {
       await self.registration.unregister();

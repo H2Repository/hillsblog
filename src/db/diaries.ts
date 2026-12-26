@@ -11,6 +11,7 @@ export interface ServerDiaryMetaDto {
   time?: string;
   hasSubcollectionPhotos?: boolean;
   includeInDistance?: boolean;
+  categoryId?: string | null;
   photoSigs?: Record<string, string>;
   visitCount?: number;
 }
@@ -56,6 +57,7 @@ export interface UpsertDiaryInput {
   moodTags: string[];
   localInsights: LocalInsightsRow;
   rating: number;
+  categoryId?: string | null;
   includeInDistance?: boolean;
   createdAt: number;
   updatedAt: number;
@@ -95,6 +97,7 @@ export interface SyncedDiaryDto {
   moodTags: string[];
   localInsights: LocalInsightsRow;
   rating: number;
+  categoryId?: string | null;
   hasSubcollectionPhotos: boolean;
   totalPhotosCount: number;
   includeInDistance?: boolean;
@@ -109,17 +112,30 @@ function formatPhotoFullSig(
   orderIndex: number,
   caption: string
 ): string {
-  return `${contentSig}|${isCover ? 1 : 0}|${orderIndex}|${String(caption || '').slice(0, 120)}`;
+  const safeCaption = String(caption || '')
+    .slice(0, 120)
+    .replace(/[\uD800-\uDFFF]/g, (ch, idx, str) => {
+      const code = ch.charCodeAt(0);
+      if (code >= 0xd800 && code <= 0xdbff) {
+        const next = str.charCodeAt(idx + 1);
+        return next >= 0xdc00 && next <= 0xdfff ? ch : '';
+      }
+      const prev = idx > 0 ? str.charCodeAt(idx - 1) : 0;
+      return prev >= 0xd800 && prev <= 0xdbff ? ch : '';
+    });
+  return `${contentSig}|${isCover ? 1 : 0}|${orderIndex}|${safeCaption}`;
 }
 
 export async function getPublicBlogOwnerUserId(): Promise<number | null> {
   try {
-    const ownerEmail = process.env.BLOG_OWNER_EMAIL?.trim();
+    const ownerEmail = (process.env.BLOG_OWNER_EMAIL || process.env.ADMIN_EMAIL || '')
+      .trim()
+      .toLowerCase();
     if (ownerEmail) {
       const ownerRows = await db
         .select({ id: users.id })
         .from(users)
-        .where(eq(users.email, ownerEmail))
+        .where(sql`lower(${users.email}) = ${ownerEmail}`)
         .limit(1);
 
       if (ownerRows.length > 0) {
@@ -154,6 +170,7 @@ export async function getServerDiaryMetaMapForUser(
         createdAtMs: diaries.createdAtMs,
         totalPhotosCount: diaries.totalPhotosCount,
         includeInDistance: diaries.includeInDistance,
+        categoryId: diaries.categoryId,
       })
       .from(diaries)
       .where(eq(diaries.userId, userId));
@@ -211,6 +228,7 @@ export async function getServerDiaryMetaMapForUser(
         time: d.time,
         hasSubcollectionPhotos: d.totalPhotosCount > 0,
         includeInDistance: d.includeInDistance ?? true,
+        categoryId: d.categoryId ?? null,
         photoSigs: sigsByDiary.get(d.id) || {},
         visitCount: visitCountMap.get(d.id) || 0,
       };
@@ -309,7 +327,7 @@ export async function getSyncedDiariesForUser(
           timestamp: r.timestamp || '',
           isCover: r.isCover,
           thumbnailUrl: r.thumbnailUrl || undefined,
-          isThumbnailOnly: false,
+          isThumbnailOnly: !r.externalUrl && r.byteSize <= 0,
           contentSig: r.contentSig,
         }));
       }
@@ -337,6 +355,7 @@ export async function getSyncedDiariesForUser(
         moodTags: Array.isArray(d.moodTags) ? d.moodTags : [],
         localInsights: d.localInsights || { recommendedForSolo: '' },
         rating: d.rating,
+        categoryId: d.categoryId ?? null,
         hasSubcollectionPhotos: hasBinaryPhotos,
         totalPhotosCount: rows.length,
         includeInDistance: d.includeInDistance ?? true,
@@ -409,6 +428,7 @@ export async function upsertDiaryMetadataForUser(
         moodTags: Array.isArray(input.moodTags) ? input.moodTags : [],
         localInsights: input.localInsights || { recommendedForSolo: '' },
         rating: Math.max(0, Math.min(5, Number(input.rating) || 0)),
+        categoryId: input.categoryId === undefined ? null : input.categoryId || null,
         totalPhotosCount: totalCount,
         isModified: Boolean(input.isModified),
         createdAtMs: Number(input.createdAt) || Date.now(),
@@ -433,6 +453,7 @@ export async function upsertDiaryMetadataForUser(
           moodTags: Array.isArray(input.moodTags) ? input.moodTags : [],
           localInsights: input.localInsights || { recommendedForSolo: '' },
           rating: Math.max(0, Math.min(5, Number(input.rating) || 0)),
+          ...(input.categoryId !== undefined ? { categoryId: input.categoryId || null } : {}),
           totalPhotosCount: totalCount,
           isModified: Boolean(input.isModified),
           createdAtMs: Number(input.createdAt) || Date.now(),

@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { DiaryEntry, GeoLocation, TravelPhoto, WeatherType } from '../types';
+import { BlogCategoryRecord, DiaryEntry, GeoLocation, TravelPhoto, WeatherType } from '../types';
 import { getCurrentGpsPosition, reverseGeocode, POPULAR_SOLO_DESTINATIONS, getLocalDateString } from '../utils/geo';
+import { formatCategoryDateSlash } from '../utils/htmlSanitizer';
 import { 
   compressPhotoToHd, 
   MAX_DIARY_PAYLOAD_BYTES, 
@@ -10,6 +11,7 @@ import {
 } from '../utils/imageCompressor';
 import { filterValidPhotos } from '../utils/storage';
 import { useDisplayImageUrl } from '../utils/imageDisplay';
+import { createOfflineOsmTileLayer } from '../utils/offlineMapTiles';
 import L from 'leaflet';
 import { 
   X, 
@@ -34,7 +36,8 @@ import {
   Tag,
   AlertCircle,
   RotateCcw,
-  WifiOff
+  WifiOff,
+  FolderKanban
 } from 'lucide-react';
 
 interface DiaryEditorModalProps {
@@ -42,6 +45,8 @@ interface DiaryEditorModalProps {
   onClose: () => void;
   onSave: (entry: DiaryEntry) => Promise<boolean | void> | boolean | void;
   initialEntry?: DiaryEntry | null;
+  categories?: BlogCategoryRecord[];
+  selectedCategoryIds?: string[];
 }
 
 const SAMPLE_TRAVEL_PHOTOS = [
@@ -97,12 +102,31 @@ export const DiaryEditorModal: React.FC<DiaryEditorModalProps> = ({
   onClose,
   onSave,
   initialEntry,
+  categories = [],
+  selectedCategoryIds = [],
 }) => {
   const getTodayDateString = () => {
     return getLocalDateString();
   };
 
+  const validSelectedCategories = useMemo(
+    () => categories.filter((c) => selectedCategoryIds.includes(c.id)),
+    [categories, selectedCategoryIds]
+  );
+
+  const getDefaultNewCategoryId = () => {
+    if (selectedCategoryIds.length >= 1) return selectedCategoryIds[0];
+    return '';
+  };
+
   // Form State
+  const [categoryId, setCategoryId] = useState<string>(() =>
+    initialEntry?.categoryId || getDefaultNewCategoryId()
+  );
+  const selectedCategoryRecord = useMemo(
+    () => categories.find((c) => c.id === categoryId) || null,
+    [categories, categoryId]
+  );
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
   const [date, setDate] = useState(() => getTodayDateString());
@@ -187,6 +211,7 @@ export const DiaryEditorModal: React.FC<DiaryEditorModalProps> = ({
       clearTimeout(compressionNoteTimerRef.current);
       compressionNoteTimerRef.current = null;
     }
+    setCategoryId(initialEntry?.categoryId || getDefaultNewCategoryId());
     setTitle('');
     setContent('');
     setDate(getTodayDateString());
@@ -232,6 +257,7 @@ export const DiaryEditorModal: React.FC<DiaryEditorModalProps> = ({
       editingEntryIdRef.current = initialEntry.id;
       editingEntryCreatedAtRef.current = initialEntry.createdAt || null;
       editingEntryStatusRef.current = initialEntry.localSyncStatus;
+      setCategoryId(initialEntry.categoryId || '');
       setTitle(initialEntry.title || '');
       setContent(initialEntry.content || '');
       setDate(initialEntry.date);
@@ -283,10 +309,7 @@ export const DiaryEditorModal: React.FC<DiaryEditorModalProps> = ({
         zoomControl: true,
       });
 
-      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-        attribution: '&copy; OpenStreetMap contributors',
-        maxZoom: 19,
-      }).addTo(map);
+      createOfflineOsmTileLayer().addTo(map);
 
       const pinIcon = L.divIcon({
         className: 'editor-map-pin',
@@ -647,6 +670,7 @@ export const DiaryEditorModal: React.FC<DiaryEditorModalProps> = ({
 
       const newDiary: DiaryEntry = {
         id: resolvedEditId || `diary-${Date.now()}`,
+        categoryId: categoryId || null,
         title: title.trim(),
         content: content.trim(),
         date,
@@ -690,7 +714,11 @@ export const DiaryEditorModal: React.FC<DiaryEditorModalProps> = ({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto bg-stone-950/75 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4">
+    <div
+      id="diary-editor-modal"
+      data-skip-keepalive-unlock="true"
+      className="fixed inset-0 z-50 overflow-y-auto bg-stone-950/75 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4"
+    >
       <div className="relative w-full max-w-4xl bg-white dark:bg-stone-900 text-stone-900 dark:text-stone-100 rounded-2xl shadow-2xl border border-stone-200 dark:border-stone-800 overflow-hidden my-auto max-h-[95dvh] flex flex-col">
         {/* Header */}
         <div className="px-3.5 sm:px-6 py-3 sm:py-4 bg-stone-900 text-white flex items-center justify-between border-b border-stone-800 gap-2">
@@ -764,6 +792,83 @@ export const DiaryEditorModal: React.FC<DiaryEditorModalProps> = ({
 
         {/* Scrollable Form Body */}
         <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-3.5 sm:p-6 space-y-5 sm:space-y-6">
+          {/* SECTION 0: Blog Category Assignment */}
+          {categories.length > 0 && (
+            <div className="bg-stone-50 dark:bg-stone-800/60 rounded-xl p-3.5 sm:p-4 border border-stone-200 dark:border-stone-700 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <FolderKanban className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                  <h3 className="text-xs sm:text-sm font-bold text-stone-900 dark:text-stone-100">
+                    블로그 분류 (분류 코드 부여)
+                  </h3>
+                </div>
+                <span
+                  className={`text-[11px] font-mono font-bold px-2 py-0.5 rounded-md border ${
+                    selectedCategoryRecord
+                      ? 'bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-300 border-amber-300 dark:border-amber-700/70'
+                      : 'bg-stone-200/80 dark:bg-stone-700 text-stone-600 dark:text-stone-300 border-stone-300 dark:border-stone-600'
+                  }`}
+                >
+                  {selectedCategoryRecord ? `코드: ${selectedCategoryRecord.code}` : '미지정'}
+                </span>
+              </div>
+
+              {validSelectedCategories.length > 1 && (
+                <div className="space-y-1.5">
+                  <p className="text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                    여러 블로그 분류가 선택되어 있습니다. 이 일기에 부여할 분류를 선택하세요.
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {validSelectedCategories.map((cat) => {
+                      const active = categoryId === cat.id;
+                      return (
+                        <button
+                          key={cat.id}
+                          type="button"
+                          onClick={() => setCategoryId(cat.id)}
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold transition cursor-pointer ${
+                            active
+                              ? 'bg-amber-600 text-white border-amber-600 shadow-xs'
+                              : 'bg-white dark:bg-stone-900 text-stone-700 dark:text-stone-200 border-stone-300 dark:border-stone-600 hover:border-amber-400'
+                          }`}
+                        >
+                          <span className={`font-mono font-bold ${active ? 'text-amber-100' : 'text-amber-700 dark:text-amber-400'}`}>
+                            {formatCategoryDateSlash(cat.tripDate)}
+                          </span>
+                          <span>{cat.title}</span>
+                          <span className={`font-mono text-[10px] ${active ? 'text-amber-100' : 'text-stone-500 dark:text-stone-400'}`}>
+                            ({cat.code})
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <select
+                  id="select-diary-blog-category"
+                  value={categoryId}
+                  onChange={(e) => setCategoryId(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-stone-300 dark:border-stone-600 bg-white dark:bg-stone-900 text-xs sm:text-sm font-medium text-stone-900 dark:text-stone-100 focus:outline-none focus:ring-2 focus:ring-amber-500/40"
+                >
+                  <option value="">분류 없음 (미지정)</option>
+                  {categories.map((cat) => (
+                    <option key={cat.id} value={cat.id}>
+                      {formatCategoryDateSlash(cat.tripDate)} · {cat.title} ({cat.code})
+                    </option>
+                  ))}
+                </select>
+                {!initialEntry && validSelectedCategories.length === 1 && categoryId === validSelectedCategories[0].id && (
+                  <p className="text-[11px] text-stone-500 dark:text-stone-400 mt-1">
+                    현재 선택된 블로그 분류 코드가 자동으로 부여됩니다.
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
+
           {/* SECTION 1: Real-time Location & Map Integration */}
           <div className="bg-amber-50/50 dark:bg-amber-950/20 rounded-xl p-3.5 sm:p-5 border border-amber-200/80 dark:border-amber-900/50">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">

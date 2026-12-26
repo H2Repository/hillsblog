@@ -95,9 +95,9 @@ const HELP_COPY: Record<SupportedLanguage, HelpCopy> = {
     overviewCard1Title: '1. 블로그 피드 둘러보기',
     overviewCard1Body:
       '방문자(읽기 전용)도 모든 공개 일기, 사진, 지도 경로를 자유롭게 감상할 수 있습니다. 상단 검색창과 지역·감정 필터로 원하는 기록을 바로 찾아보세요.',
-    overviewCard2Title: '2. 5개 언어 번역 지원',
+    overviewCard2Title: '2. 6개 언어 번역 지원',
     overviewCard2Body:
-      '상단 언어 선택기에서 한국어(KO), 영어(EN), 일본어(JA), 베트남어(VI), 스페인어(ES)로 화면과 일기 본문을 전환할 수 있습니다.',
+      '상단 언어 선택기에서 한국어(KO), 영어(EN), 일본어(JA), 베트남어(VI), 스페인어(ES), 태국어(TH)로 화면과 일기 본문을 전환할 수 있습니다.',
     overviewCard3Title: '3. 새 일기 작성 & 편집',
     overviewCard3Body:
       '설정 메뉴에서 앱 사용 패스워드를 해제하면 상단의 일기 쓰기 버튼과 카드별 수정·삭제 기능이 활성화됩니다.',
@@ -140,6 +140,9 @@ const HELP_COPY: Record<SupportedLanguage, HelpCopy> = {
     mapItems: [
       '상단 탭에서 히스토리 지도를 선택하면 시간 순서(1, 2, 3…)대로 연결된 여행 경로와 마커가 표시됩니다.',
       '지도 우측 상단의 전체 경로 버튼으로 모든 방문지를 한 화면에 맞추고, 실시간 내 위치 버튼으로 현재 GPS 위치로 즉시 이동할 수 있습니다.',
+      '자동 실시간 위치 & 이동 거리: 히스토리 지도에서 30초 동안 조작이 없을 때부터 30초 단위로 실시간 내 위치 버튼이 자동 실행됩니다. 이때는 지도를 확대·축소하거나 팝업을 열지 않고 내 위치 포인터만 갱신하며, 자동 시작 시점부터의 누적 이동 거리가 포인터 위에 숫자로 표시됩니다 (직접 클릭 시 초기화·팝업 표시).',
+      'KML 포인터 3초 길게 눌러 이동: 편집·관리자 모드에서 KML 포인터를 3초 이상 길게 누르고 있으면 이동 모드가 시작되어 드래그로 위치를 바꿀 수 있으며, 손을 떼면 변경된 좌표가 자동 저장됩니다.',
+      '오프라인 지도 & KML 관리 순서: 편집·관리자 모드에서는 지도 상단에 오프라인 지도 저장 버튼이 표시되며, KML 관리 화면에서는 [KML 추가 및 보관함]이 위쪽에 먼저, [국가별 지도 KML 다운로드]가 아래쪽에 배치되어 있습니다.',
       '발자취 경로 순서 패널에서 총 여정 거리(km)와 방문 여행지 수를 확인하고, 목록의 여행지를 클릭하면 해당 위치와 일기로 바로 이동합니다.',
     ],
     syncSectionTitle: '서버 연결 & 일기 동기화 배지',
@@ -157,6 +160,7 @@ const HELP_COPY: Record<SupportedLanguage, HelpCopy> = {
     dataItems: [
       '백업 다운로드: 전체 일기, 최근 수정·미등록 일기, 또는 원하는 기간을 지정해 JSON 파일로 내려받습니다.',
       'JSON 가져오기: 백업해 둔 JSON 파일을 불러와 로컬 저장소에 병합·복원합니다.',
+      '소스 파일 ZIP 다운로드 (관리자 전용): 백업 탭에서 Google 관리자 로그인 후 비밀 키·빌드 폴더를 제외한 앱 소스 전체를 ZIP으로 내려받을 수 있습니다 (Flutter 등 이식·참고용).',
       '일괄 서버 업로드 & 로컬 초기화: 미동기화 일기를 한 번에 서버로 올리거나, 로컬 저장소를 비우고 서버 데이터를 다시 내려받을 수 있습니다.',
     ],
     footerHint: '메뉴(≡) > 앱 도움말에서 언제든 다시 열 수 있습니다.',
@@ -176,9 +180,9 @@ const HELP_COPY: Record<SupportedLanguage, HelpCopy> = {
     overviewCard1Title: '1. Browse Blog Feed',
     overviewCard1Body:
       'Visitors (Read Only) can freely browse all public diaries, photos, and map routes. Use search, region, and mood tag filters to find stories.',
-    overviewCard2Title: '2. 5-Language Support',
+    overviewCard2Title: '2. 6-Language Support',
     overviewCard2Body:
-      'Switch UI and diary content between Korean (KO), English (EN), Japanese (JA), Vietnamese (VI), and Spanish (ES) from the top language selector.',
+      'Switch UI and diary content between Korean (KO), English (EN), Japanese (JA), Vietnamese (VI), Spanish (ES), and Thai (TH) from the top language selector.',
     overviewCard3Title: '3. Write & Edit Diaries',
     overviewCard3Body:
       'Unlock the App Passcode inside the menu to enable the Write Diary button and card Edit / Delete actions.',
@@ -221,6 +225,9 @@ const HELP_COPY: Record<SupportedLanguage, HelpCopy> = {
     mapItems: [
       'Open the Interactive Map tab to view markers and chronologically numbered routes (1, 2, 3…).',
       'Use "Full Route" to fit all stops on screen or "Live My Location" to jump to your current GPS spot.',
+      'Auto Live Location & Distance Badge: After 30 seconds of inactivity in History Map, "Live My Location" auto-triggers every 30 seconds without zooming, moving the map, or opening popups—showing cumulative distance traveled since auto-tracking began directly on the blue pointer (manual click resets and opens the info popup).',
+      'Long-Press KML Pointer (3s): In edit/admin mode, press and hold any KML pointer for 3 seconds to drag it to a new position; releasing saves the updated coordinates automatically.',
+      'Offline Map & KML Layout: The Offline map tile button appears on the map in edit/admin mode, and the KML Manager lists [Add & Library] first above [Country KML Download].',
       'Check total distance (km) and stop count in the Route Stop Order panel, and click any stop to jump right to it.',
     ],
     syncSectionTitle: 'Server Status & Diary Sync Badges',
@@ -238,6 +245,7 @@ const HELP_COPY: Record<SupportedLanguage, HelpCopy> = {
     dataItems: [
       'Export Backup: Download all, modified/local-only, or date-range diaries as a JSON file.',
       'Import JSON: Merge and restore previously exported JSON files into local storage.',
+      'Source Code ZIP (Admin): In the Backup tab after Google Admin sign-in, download clean app source files (excluding secrets/build folders) as a ZIP for porting (e.g., Flutter).',
       'Batch Upload & Reset: Upload all pending diaries at once or reset local storage and reload from the server.',
     ],
     footerHint: 'Reopen anytime from Menu (≡) > App Help.',
@@ -257,9 +265,9 @@ const HELP_COPY: Record<SupportedLanguage, HelpCopy> = {
     overviewCard1Title: '1. ブログフィードを見る',
     overviewCard1Body:
       '閲覧者も公開日記、写真、地図ルートを自由に閲覧できます。検索バーや地域・タグフィルターで記録をすぐ探せます。',
-    overviewCard2Title: '2. 5言語翻訳に対応',
+    overviewCard2Title: '2. 6言語翻訳に対応',
     overviewCard2Body:
-      '上部の言語切替から日本語(JA)、韓国語(KO)、英語(EN)、ベトナム語(VI)、スペイン語(ES)に画面と日記を切り替えられます。',
+      '上部の言語切替から日本語(JA)、韓国語(KO)、英語(EN)、ベトナム語(VI)、スペイン語(ES)、タイ語(TH)に画面と日記を切り替えられます。',
     overviewCard3Title: '3. 日記の作成と編集',
     overviewCard3Body:
       'メニューでアプリパスワードを解除すると、上部の「日記を書く」ボタンとカードの編集・削除アイコンが有効になります。',
@@ -302,6 +310,9 @@ const HELP_COPY: Record<SupportedLanguage, HelpCopy> = {
     mapItems: [
       '「インタラクティブ地図」タブで時系列（1, 2, 3…）に繋がったルートとマーカーを表示します。',
       '地図右上の「全体ルート」で全地点を画面に収め、「リアルタイム現在地」で現在GPS地点へ移動できます。',
+      '自動現在地更新＆移動距離: 地図で30秒間操作がないと30秒ごとに現在地ボタンを自動実行します。この間は拡大・縮小やポップアップ表示を行わず、開始時点からの累計移動距離を青いポインター上に数値で表示します（手動クリックでリセット・詳細表示）。',
+      'KMLポインター長押し移動(3秒): 編集・管理者モードでKMLポインターを3秒以上長押しするとドラッグで移動でき、指を離すと新しい座標が自動保存されます。',
+      'オフライン地図＆KML配置: 編集・管理者モード時に地図上の「オフライン」ボタンが表示され、KML管理画面は「KML追加・保管庫」が上、「国別KMLダウンロード」が下に表示されます。',
       '「走行ルート順路」パネルで総走行距離(km)と訪問地点数を確認し、一覧から該当スポットへ移動できます。',
     ],
     syncSectionTitle: 'サーバー接続・同期バッジ',
@@ -319,6 +330,7 @@ const HELP_COPY: Record<SupportedLanguage, HelpCopy> = {
     dataItems: [
       'バックアップ保存: 全日記、修正・未登録日記、または期間指定でJSONファイルをダウンロードします。',
       'JSON取込: 保存済みJSONファイルを読み込んでローカルに統合・復元します。',
+      'ソースファイルZIP（管理者限定）: Google管理者ログイン後、バックアップタブから秘密情報やビルドフォルダを除いたソース一式をZIPダウンロードできます（Flutter移植等の参考用）。',
       '一括送信・ローカル初期化: 未同期日記をまとめて送信したり、ローカルを初期化してサーバーから再取得できます。',
     ],
     footerHint: 'メニュー(≡) > アプリヘルプからいつでも開けます。',
@@ -338,9 +350,9 @@ const HELP_COPY: Record<SupportedLanguage, HelpCopy> = {
     overviewCard1Title: '1. Xem bảng tin nhật ký',
     overviewCard1Body:
       'Khách (chỉ đọc) có thể xem tự do toàn bộ nhật ký, hình ảnh và bản đồ. Dùng thanh tìm kiếm và bộ lọc khu vực/thẻ để tìm nhanh.',
-    overviewCard2Title: '2. Hỗ trợ 5 ngôn ngữ',
+    overviewCard2Title: '2. Hỗ trợ 6 ngôn ngữ',
     overviewCard2Body:
-      'Chuyển giao diện và nội dung nhật ký giữa Tiếng Việt (VI), Hàn (KO), Anh (EN), Nhật (JA), Tây Ban Nha (ES) ở góc trên.',
+      'Chuyển giao diện và nội dung nhật ký giữa Tiếng Việt (VI), Hàn (KO), Anh (EN), Nhật (JA), Tây Ban Nha (ES), Thái Lan (TH) ở góc trên.',
     overviewCard3Title: '3. Viết & Chỉnh sửa nhật ký',
     overviewCard3Body:
       'Mở khóa mật khẩu ứng dụng trong menu để bật nút Viết nhật ký và các nút sửa/xóa trên từng thẻ.',
@@ -383,6 +395,9 @@ const HELP_COPY: Record<SupportedLanguage, HelpCopy> = {
     mapItems: [
       'Chọn tab Bản đồ tương tác để xem các điểm đánh dấu và tuyến đường theo thứ tự thời gian (1, 2, 3…).',
       'Dùng nút "Toàn bộ lộ trình" để thu phóng vừa màn hình hoặc "Vị trí hiện tại của tôi" để về vị trí GPS.',
+      'Tự động cập nhật vị trí & quãng đường: Sau 30 giây không thao tác trên bản đồ, nút vị trí hiện tại tự kích hoạt mỗi 30 giây mà không thu phóng hay mở hộp thông tin, hiển thị tổng quãng đường di chuyển bằng số ngay trên chấm xanh (nhấn thủ công để đặt lại và xem thông tin).',
+      'Nhấn giữ điểm KML (3 giây) để kéo: Ở chế độ chỉnh sửa/quản trị, nhấn giữ điểm KML trên 3 giây để kéo sang vị trí mới và tự động lưu khi thả tay.',
+      'Bản đồ ngoại tuyến & sắp xếp KML: Nút lưu bản đồ ngoại tuyến chỉ hiện khi ở chế độ chỉnh sửa/quản trị. Trong mục KML, [Thêm & Kho lưu trữ] được đặt lên trước [Tải KML theo quốc gia].',
       'Xem tổng quãng đường (km) và số điểm đã ghé ở bảng Thứ tự các điểm dừng chân.',
     ],
     syncSectionTitle: 'Trạng thái máy chủ & Thẻ đồng bộ',
@@ -400,6 +415,7 @@ const HELP_COPY: Record<SupportedLanguage, HelpCopy> = {
     dataItems: [
       'Tải sao lưu: Xuất toàn bộ, mục chưa đồng bộ hoặc theo khoảng ngày ra tệp JSON.',
       'Nhập JSON: Gộp và khôi phục dữ liệu từ tệp JSON đã sao lưu.',
+      'Tải mã nguồn ZIP (Quản trị): Tại tab Sao lưu sau khi đăng nhập Google quản trị, có thể tải tệp ZIP mã nguồn sạch (không gồm khóa bí mật/build) để tham khảo hoặc chuyển sang Flutter.',
       'Tải lên hàng loạt & Đặt lại: Tải lên tất cả nhật ký chưa đồng bộ hoặc xóa bộ nhớ cục bộ để tải lại từ máy chủ.',
     ],
     footerHint: 'Có thể mở lại bất cứ lúc nào tại Menu (≡) > Trợ giúp ứng dụng.',
@@ -419,9 +435,9 @@ const HELP_COPY: Record<SupportedLanguage, HelpCopy> = {
     overviewCard1Title: '1. Explorar el muro',
     overviewCard1Body:
       'Los visitantes (Solo lectura) pueden ver todos los diarios, fotos y rutas. Usa el buscador y filtros de región o etiqueta.',
-    overviewCard2Title: '2. 5 idiomas disponibles',
+    overviewCard2Title: '2. 6 idiomas disponibles',
     overviewCard2Body:
-      'Cambia la interfaz y el contenido entre español (ES), coreano (KO), inglés (EN), japonés (JA) y vietnamita (VI).',
+      'Cambia la interfaz y el contenido entre español (ES), coreano (KO), inglés (EN), japonés (JA), vietnamita (VI) y tailandés (TH).',
     overviewCard3Title: '3. Escribir y editar',
     overviewCard3Body:
       'Desbloquea el código de acceso en el menú para activar el botón Escribir diario y editar o eliminar entradas.',
@@ -464,6 +480,9 @@ const HELP_COPY: Record<SupportedLanguage, HelpCopy> = {
     mapItems: [
       'En la pestaña Mapa interactivo verás los marcadores y rutas numeradas cronológicamente (1, 2, 3…).',
       'Usa "Ruta completa" para encuadrar todo el viaje o "Mi ubicación en tiempo real" para centrar el mapa en tu GPS.',
+      'Ubicación automática y distancia: Tras 30 segundos sin interacción en el mapa, "Mi ubicación en tiempo real" se ejecuta automáticamente cada 30 segundos sin cambiar el zoom ni abrir ventanas emergentes, mostrando la distancia recorrida acumulada sobre el punto azul (al pulsar manualmente se reinicia).',
+      'Mantener pulsado punto KML (3s): En modo edición/admin, mantén pulsado un punto KML durante 3 segundos para arrastrarlo a una nueva ubicación y guardar automáticamente al soltar.',
+      'Mapa sin conexión y orden KML: El botón de mapa sin conexión se muestra en modo edición/admin, y en KML aparece primero [Añadir y biblioteca] y debajo [Descarga KML por país].',
       'Consulta la distancia total (km) y paradas visitadas en el panel Orden de paradas.',
     ],
     syncSectionTitle: 'Estado del servidor e insignias',
@@ -481,10 +500,96 @@ const HELP_COPY: Record<SupportedLanguage, HelpCopy> = {
     dataItems: [
       'Descargar copia: Exporta todo, pendientes o un rango de fechas en JSON.',
       'Importar JSON: Combina y restaura archivos JSON guardados en el almacenamiento local.',
+      'ZIP de código fuente (Admin): En la pestaña Copia tras iniciar sesión como admin de Google, descarga el código fuente limpio en ZIP (sin claves ni compilaciones) para referencia o migración a Flutter.',
       'Subida masiva y reinicio: Sube todos los diarios pendientes a la vez o reinicia el almacenamiento local desde el servidor.',
     ],
     footerHint: 'Puedes volver a abrir esta guía en Menú (≡) > Ayuda de la app.',
     confirmBtn: 'Aceptar',
+  },
+  th: {
+    headerTitle: "คู่มือใช้งาน Hill's Blog",
+    headerSubtitle: 'คำแนะนำการเขียนบันทึก แผนที่เส้นทาง การบันทึกอัตโนมัติ และการซิงค์เซิร์ฟเวอร์',
+    closeAria: 'ปิดคู่มือ',
+    tabOverview: 'เริ่มต้นใช้งาน',
+    tabAuthAuto: 'สิทธิ์ · อัตโนมัติ',
+    tabFeedMap: 'ฟีด · แผนที่',
+    tabSyncData: 'ซิงค์ · สำรอง',
+    overviewIntroTitle: "ภาพรวม Hill's Blog",
+    overviewIntroBody:
+      'แอปบันทึกการเดินทางที่เก็บภาพถ่าย ตำแหน่ง GPS และแท็กความรู้สึก พร้อมแสดงเส้นทางจริงและระยะทางสะสมบนแผนที่ ข้อมูลจะถูกบันทึกในเครื่องอย่างปลอดภัย (IndexedDB) แม้ขณะออฟไลน์ และซิงค์กับเซิร์ฟเวอร์เมื่อกลับมาออนไลน์',
+    overviewCard1Title: '1. ดูฟีดบันทึก',
+    overviewCard1Body:
+      'ผู้เยี่ยมชม (อ่านอย่างเดียว) สามารถดูบันทึก ภาพถ่าย และเส้นทางบนแผนที่ทั้งหมดได้ ใช้ช่องค้นหาและตัวกรองเพื่อหาเรื่องราวที่ต้องการ',
+    overviewCard2Title: '2. รองรับ 6 ภาษา',
+    overviewCard2Body:
+      'เปลี่ยนภาษาหน้าจอและแปลเนื้อหาบันทึกระหว่าง ไทย (TH), เกาหลี (KO), อังกฤษ (EN), ญี่ปุ่น (JA), เวียดนาม (VI) และสเปน (ES) ได้จากเมนูด้านบน',
+    overviewCard3Title: '3. เขียนและแก้ไขบันทึก',
+    overviewCard3Body:
+      'ปลดล็อกรหัสผ่านแอปในเมนูเพื่อเปิดใช้ปุ่มเขียนบันทึกและปุ่มแก้ไข/ลบในแต่ละการ์ด',
+    overviewCard4Title: '4. ติดตั้งเป็นแอป (PWA)',
+    overviewCard4Body:
+      'ติดตั้งผ่านเบราว์เซอร์บนมือถือหรือคอมพิวเตอร์เพื่อเปิดดูบันทึกและแผนที่ที่บันทึกไว้ได้อย่างรวดเร็วแม้ออฟไลน์',
+    overviewTip:
+      'เคล็ดลับ: กด "ตรวจสอบตำแหน่งปัจจุบัน" ในเมนู (≡) มุมขวาบนเพื่อดูชื่อพื้นที่และที่อยู่ปัจจุบันได้ทันที',
+    authSectionTitle: 'ระบบสิทธิ์ 2 ขั้นตอน',
+    authReadOnlyTitle: 'ค่าเริ่มต้น · อ่านอย่างเดียว',
+    authReadOnlyBadge: 'ผู้เยี่ยมชม',
+    authReadOnlyBody:
+      'อ่านบันทึก ขยายภาพถ่าย สำรวจแผนที่ และเปลี่ยนภาษาได้ เมนูแก้ไขและจัดการข้อมูลจะถูกซ่อนไว้',
+    authStep1Title: 'ขั้นตอนที่ 1 · ปลดล็อกรหัสผ่านแอป',
+    authStep1Badge: 'แก้ไขในเครื่อง',
+    authStep1Items: [
+      'เปิดเมนู (≡) → ใส่รหัสผ่านแอปเพื่อปลดล็อกการแก้ไขในเครื่อง',
+      'เปิดใช้งานปุ่มเขียนบันทึก แก้ไข/ลบการ์ด จัดการข้อมูล และตั้งค่าบันทึกตำแหน่งอัตโนมัติ',
+      'กดล็อกการแก้ไขในเครื่องได้ทุกเมื่อเพื่อกลับสู่โหมดอ่านอย่างเดียวทันที',
+    ],
+    authStep2Title: 'ขั้นตอนที่ 2 · เข้าสู่ระบบผู้ดูแลบล็อก (Google)',
+    authStep2Badge: 'ซิงค์เซิร์ฟเวอร์',
+    authStep2Body:
+      'หลังปลดล็อกขั้นตอนที่ 1 แล้ว สามารถยืนยันตัวตนด้วยบัญชี Google ผู้ดูแลเพื่ออัปโหลดบันทึก/ภาพถ่ายและซิงค์การลบกับเซิร์ฟเวอร์ได้',
+    autoDiaryTitle: 'บันทึกตำแหน่งและบันทึกอัตโนมัติ',
+    autoDiaryItems: [
+      'เมื่อปลดล็อกรหัสผ่านแอปแล้ว สวิตช์บันทึกตำแหน่งอัตโนมัติจะปรากฏในเมนู',
+      'เมื่อเปิด ON สามารถเลือกรอบเวลา (1–1440 นาที) หรือเวลาที่กำหนด (เช่น 18:00) เพื่อบันทึก GPS และที่อยู่อัตโนมัติตามกำหนดเวลา',
+      'ทำงานต่อเนื่องแม้สลับไปแท็บเบื้องหลังด้วย Web Worker และลองใหม่ใน 30 วินาทีหากสัญญาณ GPS ช้า',
+      'กดปุ่มบันทึกทันทีได้โดยไม่ต้องรอเวลา และหากระบบหยุดการทำงานเมื่อปิดหน้าจอ แอปจะบันทึกต่อให้ทันทีเมื่อเปิดกลับมาใหม่',
+    ],
+    feedSectionTitle: 'การเขียนบันทึกและฟีด',
+    feedItems: [
+      'ระบุตำแหน่ง: ดึงพิกัด GPS ปัจจุบันหรือกรอกที่อยู่โดยตรงในหน้าเขียนบันทึก',
+      'รูปภาพและภาพปก: แนบได้หลายรูป ตั้งภาพปก และแตะที่รูปเพื่อขยายเต็มจอ',
+      'ไม่นับระยะทางสะสม: สามารถติ๊กเลือกไม่รวมระยะทางในรายการที่ไม่ต้องการนับเข้ากับระยะรวมได้',
+      'ค้นหาและเรียงลำดับ: กรองตามคำค้น พื้นที่ แท็ก และเรียงจากใหม่สุดหรือเก่าสุด',
+    ],
+    mapSectionTitle: 'แผนที่ประวัติและเส้นทาง',
+    mapItems: [
+      'เลือกแท็บแผนที่ประวัติเพื่อดูหมุดและเส้นทางที่เชื่อมต่อตามลำดับเวลา (1, 2, 3…)',
+      'ใช้ปุ่ม "เส้นทางทั้งหมด" เพื่อปรับมุมมองให้เห็นทุกจุด หรือ "ตำแหน่งปัจจุบันของฉัน" เพื่อไปยังพิกัด GPS ปัจจุบัน',
+      'อัปเดตตำแหน่งอัตโนมัติ & ระยะทาง: เมื่อไม่มีการแตะใช้งานแผนที่เป็นเวลา 30 วินาที ปุ่มตำแหน่งปัจจุบันจะทำงานอัตโนมัติทุก 30 วินาทีโดยไม่ซูมหรือเปิดป๊อปอัป พร้อมแสดงระยะทางเคลื่อนที่สะสมเป็นตัวเลขบนหมุดสีน้ำเงิน (กดเองเพื่อรีเซ็ตและดูรายละเอียด)',
+      'กดค้างหมุด KML (3 วินาที) เพื่อลากย้าย: ในโหมดแก้ไข/ผู้ดูแล กดค้างหมุด KML เกิน 3 วินาทีเพื่อลากเปลี่ยนตำแหน่ง และปล่อยมือเพื่อบันทึกพิกัดใหม่อัตโนมัติ',
+      'แผนที่ออฟไลน์ & ลำดับหน้า KML: ปุ่มบันทึกแผนที่ออฟไลน์จะแสดงเมื่ออยู่ในโหมดแก้ไข/ผู้ดูแล และในหน้า KML ส่วน [เพิ่มและคลัง KML] จะแสดงด้านบนก่อน [ดาวน์โหลด KML ตามประเทศ]',
+      'ดูระยะทางรวม (กม.) และจำนวนสถานที่ในแผงลำดับเส้นทาง พร้อมคลิกเพื่อไปยังจุดนั้นได้ทันที',
+    ],
+    syncSectionTitle: 'สถานะเซิร์ฟเวอร์และป้ายซิงค์',
+    syncSectionBody:
+      'กดปุ่มออนไลน์ / ออฟไลน์ด้านบนเพื่อรีเฟรชการเชื่อมต่อ ความหมายของป้ายสถานะบนการ์ด:',
+    syncBadgeSynced: 'ซิงค์แล้ว (สีเขียว)',
+    syncBadgeSyncedDesc: 'ข้อมูลในเครื่องตรงกับข้อมูลล่าสุดบนเซิร์ฟเวอร์แล้ว',
+    syncBadgeModified: 'แก้ไขแล้ว (สีส้ม)',
+    syncBadgeModifiedDesc: 'มีการแก้ไขในเครื่อง คลิกเพื่ออัปเดตขึ้นเซิร์ฟเวอร์',
+    syncBadgeNotOnServer: 'ยังไม่อัปโหลด (สีแดง)',
+    syncBadgeNotOnServerDesc: 'บันทึกไว้ในเครื่องเท่านั้น คลิกเพื่อส่งขึ้นเซิร์ฟเวอร์',
+    dataSectionTitle: 'จัดการข้อมูล (สำรอง · นำเข้า · อัปโหลดทั้งหมด)',
+    dataSectionBody:
+      'ใช้งานได้ในเมนูเมื่อปลดล็อกแก้ไขหรือเข้าสู่ระบบผู้ดูแลแล้ว:',
+    dataItems: [
+      'ดาวน์โหลดสำรอง: ส่งออกบันทึกทั้งหมด เฉพาะที่ยังไม่ซิงค์ หรือตามช่วงวันที่เป็นไฟล์ JSON',
+      'นำเข้า JSON: นำเข้าและกู้คืนข้อมูลจากไฟล์ JSON ที่สำรองไว้ลงในเครื่อง',
+      'ดาวน์โหลดซอร์สโค้ด ZIP (ผู้ดูแล): ในแท็บสำรองข้อมูลหลังเข้าสู่ระบบ Google ผู้ดูแล สามารถดาวน์โหลดไฟล์ซอร์สโค้ด (ไม่รวมคีย์ลับ/ไฟล์ build) เป็น ZIP เพื่อนำไปต่อยอดเช่น Flutter ได้',
+      'อัปโหลดทั้งหมดและรีเซ็ต: ส่งบันทึกที่ค้างอยู่ขึ้นเซิร์ฟเวอร์ทั้งหมดในครั้งเดียว หรือล้างข้อมูลในเครื่องเพื่อโหลดใหม่จากเซิร์ฟเวอร์',
+    ],
+    footerHint: 'เปิดดูคู่มือนี้ได้ทุกเมื่อที่ เมนู (≡) > คู่มือใช้งานแอป',
+    confirmBtn: 'ตกลง',
   },
 };
 

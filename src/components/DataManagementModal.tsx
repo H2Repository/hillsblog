@@ -34,7 +34,8 @@ import {
   ChevronRight,
   ArrowUpDown,
   ExternalLink,
-  RefreshCw
+  RefreshCw,
+  FileArchive
 } from 'lucide-react';
 
 interface DataManagementModalProps {
@@ -42,11 +43,13 @@ interface DataManagementModalProps {
   onClose: () => void;
   diaries: DiaryEntry[];
   initialTab?: 'export' | 'import' | 'visits' | 'diag';
+  isAdmin?: boolean;
   serverMetaMap?: Record<string, ServerDiaryMeta>;
   visitSyncVersion?: number;
   unsyncedCount?: number;
   excludedDistanceCount?: number;
   onOpenDiaryVisits?: (diary: DiaryEntry) => void;
+  onDownloadSourceZip?: () => Promise<void>;
   onBatchUploadToServer?: (
     onProgress?: (current: number, total: number, title: string) => void
   ) => Promise<{ uploaded: number; skipped: number; failed: number }>;
@@ -63,11 +66,13 @@ export const DataManagementModal: React.FC<DataManagementModalProps> = ({
   onClose,
   diaries,
   initialTab = 'export',
+  isAdmin = false,
   serverMetaMap,
   visitSyncVersion = 0,
   unsyncedCount = 0,
   excludedDistanceCount = 0,
   onOpenDiaryVisits,
+  onDownloadSourceZip,
   onBatchUploadToServer,
   onIncludeAllInDistance,
   onExport,
@@ -78,6 +83,8 @@ export const DataManagementModal: React.FC<DataManagementModalProps> = ({
   const wasOpenRef = useRef(false);
   const [exportMode, setExportMode] = useState<ExportMode>('all');
   const [isExporting, setIsExporting] = useState(false);
+  const [isDownloadingSource, setIsDownloadingSource] = useState(false);
+  const [sourceDownloadError, setSourceDownloadError] = useState('');
   const [isImporting, setIsImporting] = useState(false);
   const [dbDiag, setDbDiag] = useState<{ count: number; persistent: boolean } | null>(null);
   const [visitsMap, setVisitsMap] = useState<Record<string, DiaryVisitRecord[]>>({});
@@ -136,6 +143,8 @@ export const DataManagementModal: React.FC<DataManagementModalProps> = ({
   useEffect(() => {
     if (isOpen) {
       setIsExporting(false);
+      setIsDownloadingSource(false);
+      setSourceDownloadError('');
       setIsImporting(false);
       setImportStatus({ type: 'idle', message: '' });
       setBatchUploadState({ running: false, message: '' });
@@ -254,6 +263,19 @@ export const DataManagementModal: React.FC<DataManagementModalProps> = ({
       onClose();
     } finally {
       setIsExporting(false);
+    }
+  };
+
+  const handleDownloadSourceZip = async () => {
+    if (!onDownloadSourceZip || isDownloadingSource) return;
+    setSourceDownloadError('');
+    setIsDownloadingSource(true);
+    try {
+      await onDownloadSourceZip();
+    } catch (err: any) {
+      setSourceDownloadError(err?.message || '소스 파일 ZIP 다운로드에 실패했습니다.');
+    } finally {
+      setIsDownloadingSource(false);
     }
   };
 
@@ -538,6 +560,51 @@ export const DataManagementModal: React.FC<DataManagementModalProps> = ({
                   <input type="date" value={endDate} onChange={e => setEndDate(e.target.value)} className="bg-stone-900 px-2 py-1 rounded border border-stone-700 text-xs text-white outline-none flex-1" />
                 </div>
               </div>
+
+              {/* Project Source Code ZIP Download */}
+              {onDownloadSourceZip && (
+                <div className="p-3.5 rounded-xl border border-stone-700/70 bg-stone-800/40 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-stone-200 flex items-center gap-1.5">
+                      <FileArchive className="w-4 h-4 text-violet-400" />
+                      앱 전체 소스 파일 (Flutter 이식·참고용)
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-violet-500/15 text-violet-300 border border-violet-500/30">
+                      ZIP
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-stone-400 leading-relaxed">
+                    현재 앱의 프론트엔드·서버 소스 코드와 설정 파일(시크릿·대용량 제외)을 ZIP으로 내려받습니다.
+                  </p>
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <button
+                      id="btn-download-source-zip"
+                      type="button"
+                      disabled={isDownloadingSource}
+                      onClick={handleDownloadSourceZip}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-xs font-bold transition disabled:opacity-45 cursor-pointer"
+                    >
+                      {isDownloadingSource ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Download className="w-3.5 h-3.5" />
+                      )}
+                      <span>
+                        {isDownloadingSource
+                          ? '압축 파일 생성 중...'
+                          : isAdmin
+                            ? '소스 파일 ZIP 다운로드'
+                            : 'Google 관리자 로그인 후 다운로드'}
+                      </span>
+                    </button>
+                  </div>
+                  {sourceDownloadError && (
+                    <p className="text-[11px] font-medium text-rose-300">
+                      {sourceDownloadError}
+                    </p>
+                  )}
+                </div>
+              )}
             </div>
           ) : activeTab === 'import' ? (
             <div className="space-y-4">

@@ -1,8 +1,8 @@
 import React, { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
-import './index.css';
 import 'leaflet/dist/leaflet.css';
+import './index.css';
 import { LanguageProvider } from './context/LanguageContext';
 import { AuthProvider } from './context/AuthContext';
 import { ThemeProvider } from './context/ThemeContext';
@@ -38,7 +38,11 @@ class AppErrorBoundary extends React.Component<
       }
       if ('caches' in window) {
         const keys = await caches.keys();
-        await Promise.all(keys.map((k) => caches.delete(k).catch(() => false)));
+        await Promise.all(
+          keys
+            .filter((k) => !k.startsWith('osm-tile-cache'))
+            .map((k) => caches.delete(k).catch(() => false))
+        );
       }
     } catch {}
     window.location.reload();
@@ -163,6 +167,10 @@ try {
 
 const rootElement = document.getElementById('root');
 if (rootElement) {
+  (window as any).__HILLS_BOOTED__ = true;
+  try {
+    sessionStorage.removeItem('hills_boot_auto_recover');
+  } catch {}
   createRoot(rootElement).render(
     <StrictMode>
       <AppErrorBoundary>

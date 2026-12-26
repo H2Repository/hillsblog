@@ -93,6 +93,10 @@
         function resetCacheAndReload() {
           var finishReload = function () {
             try {
+              if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+                window.location.reload();
+                return;
+              }
               var cleanUrl = window.location.href.split('#')[0].replace(/([?&])__boot_refresh=\d+/g, '').replace(/[?&]$/, '');
               var sep = cleanUrl.indexOf('?') >= 0 ? '&' : '?';
               window.location.replace(cleanUrl + sep + '__boot_refresh=' + Date.now());
@@ -100,6 +104,11 @@
               window.location.reload();
             }
           };
+
+          if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+            finishReload();
+            return;
+          }
 
           try {
             var tasks = [];
@@ -113,7 +122,11 @@
             if (typeof window !== 'undefined' && 'caches' in window && window.caches.keys) {
               tasks.push(
                 window.caches.keys().then(function (keys) {
-                  return Promise.all(keys.map(function (k) { return window.caches.delete(k).catch(function () { return false; }); }));
+                  return Promise.all(
+                    keys
+                      .filter(function (k) { return String(k).indexOf('osm-tile-cache') !== 0; })
+                      .map(function (k) { return window.caches.delete(k).catch(function () { return false; }); })
+                  );
                 }).catch(function () {})
               );
             }
@@ -151,8 +164,11 @@
           var textMuted = isDark ? '#a8a29e' : '#57534e';
           var btnSecondaryBg = isDark ? '#292524' : '#e7e5e4';
           var btnSecondaryText = isDark ? '#e7e5e4' : '#292524';
-          var netState = (typeof navigator !== 'undefined' && navigator.onLine === false) ? '오프라인' : '온라인';
-          var detail = reasonText || (window.__HILLS_BOOT_ERRORS__ && window.__HILLS_BOOT_ERRORS__[0]) || '화면 스크립트를 불러오지 못했습니다.';
+          var isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+          var netState = isOffline ? '오프라인' : '온라인';
+          var detail = isOffline
+            ? '오프라인 상태여서 아직 기기에 저장되지 않은 앱 실행 파일을 불러오지 못했습니다. 인터넷이 연결된 상태에서 한 번 열어 캐시가 저장되면 이후 오프라인에서도 실행됩니다.'
+            : (reasonText || (window.__HILLS_BOOT_ERRORS__ && window.__HILLS_BOOT_ERRORS__[0]) || '화면 스크립트를 불러오지 못했습니다.');
 
           root.innerHTML =
             '<div style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;background:' + bg + ';color:' + textPrimary + ';font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,sans-serif;box-sizing:border-box;">' +
@@ -162,7 +178,7 @@
                 '<div style="font-size:11px;color:' + textMuted + ';opacity:0.8;margin-bottom:16px;">연결 상태: ' + escapeHtml(netState) + ' · ' + escapeHtml(window.location.hostname || '') + '</div>' +
                 '<div style="display:flex;flex-direction:column;gap:8px;">' +
                   '<button type="button" id="hills-boot-retry-btn" style="width:100%;padding:10px 14px;border:none;border-radius:12px;background:#d97706;color:#ffffff;font-size:13px;font-weight:700;cursor:pointer;">다시 불러오기</button>' +
-                  '<button type="button" id="hills-boot-reset-btn" style="width:100%;padding:10px 14px;border:none;border-radius:12px;background:' + btnSecondaryBg + ';color:' + btnSecondaryText + ';font-size:12px;font-weight:600;cursor:pointer;">캐시·서비스워커 초기화 후 재실행 (일기 유지)</button>' +
+                  (!isOffline ? '<button type="button" id="hills-boot-reset-btn" style="width:100%;padding:10px 14px;border:none;border-radius:12px;background:' + btnSecondaryBg + ';color:' + btnSecondaryText + ';font-size:12px;font-weight:600;cursor:pointer;">캐시·서비스워커 초기화 후 재실행 (일기 유지)</button>' : '') +
                 '</div>' +
               '</div>' +
             '</div>';
@@ -171,6 +187,10 @@
           if (retryBtn) {
             retryBtn.onclick = function () {
               try {
+                if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+                  window.location.reload();
+                  return;
+                }
                 var cleanUrl = window.location.href.split('#')[0].replace(/([?&])__boot_refresh=\d+/g, '').replace(/[?&]$/, '');
                 var sep = cleanUrl.indexOf('?') >= 0 ? '&' : '?';
                 window.location.replace(cleanUrl + sep + '__boot_refresh=' + Date.now());
@@ -193,7 +213,8 @@
           if (msg && window.__HILLS_BOOT_ERRORS__.length < 5) {
             window.__HILLS_BOOT_ERRORS__.push(msg);
           }
-          if (isScriptLoadFailure) {
+          var isOnlineNow = typeof navigator === 'undefined' || navigator.onLine !== false;
+          if (isScriptLoadFailure && isOnlineNow) {
             try {
               if (sessionStorage.getItem('hills_boot_auto_recover') !== '1') {
                 sessionStorage.setItem('hills_boot_auto_recover', '1');
@@ -225,13 +246,6 @@
           handleBootFailure(errMsg, false);
         }, true);
 
-        window.addEventListener('unhandledrejection', function (event) {
-          if (window.__HILLS_BOOTED__) return;
-          var reason = event && event.reason;
-          var msg = (reason && (reason.message || String(reason))) || '초기 비동기 오류가 발생했습니다.';
-          handleBootFailure(msg, false);
-        });
-
         setTimeout(function () {
           if (!window.__HILLS_BOOTED__) {
             renderBootFallback(
@@ -239,7 +253,7 @@
               '모듈 로딩 시간이 초과되었습니다. 네트워크 또는 브라우저 캐시를 확인해 주세요.'
             );
           }
-        }, 6000);
+        }, 8000);
       })();
     </script>
   </head>

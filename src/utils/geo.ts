@@ -283,3 +283,29 @@ export function getLocalDateString(d: Date = new Date()): string {
   const day = String(d.getDate()).padStart(2, '0');
   return `${year}-${month}-${day}`;
 }
+
+export function hasValidCoordinates(lat?: number | null, lng?: number | null): boolean {
+  return (
+    typeof lat === 'number' &&
+    typeof lng === 'number' &&
+    Number.isFinite(lat) &&
+    Number.isFinite(lng) &&
+    (lat !== 0 || lng !== 0)
+  );
+}
+
+export function buildGoogleMapsUrl(
+  lat: number,
+  lng: number,
+  options?: { zoom?: number; usePin?: boolean }
+): string {
+  const safeLat = Number.isFinite(lat) ? lat.toFixed(6) : '34.120500';
+  const safeLng = Number.isFinite(lng) ? lng.toFixed(6) : '133.007600';
+  if (options?.usePin === false) {
+    const safeZoom = Number.isFinite(options.zoom)
+      ? Math.min(21, Math.max(1, Math.round(options.zoom!)))
+      : 13;
+    return `https://www.google.com/maps/@${safeLat},${safeLng},${safeZoom}z`;
+  }
+  return `https://www.google.com/maps/search/?api=1&query=${safeLat},${safeLng}`;
+}

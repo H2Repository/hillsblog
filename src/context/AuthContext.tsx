@@ -121,12 +121,18 @@ async function verifyAdminWithServer(
     return { known: false, isAdmin: false };
   }
   for (let attempt = 0; attempt <= retries; attempt++) {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = window.setTimeout(() => controller?.abort(), 3500);
     try {
-      const token = await fbUser.getIdToken();
+      const token = await Promise.race([
+        fbUser.getIdToken(),
+        new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 3500)),
+      ]);
       if (!token) return { known: false, isAdmin: false };
       const res = await fetch('/api/auth/me', {
         cache: 'no-store',
         headers: { Authorization: `Bearer ${token}` },
+        signal: controller?.signal,
       });
       if (res.ok) {
         const data = (await res.json()) as { isAdmin?: boolean };
@@ -139,8 +145,10 @@ async function verifyAdminWithServer(
       if (attempt >= retries) {
         return { known: false, isAdmin: false };
       }
+    } finally {
+      window.clearTimeout(timer);
     }
-    await new Promise((r) => setTimeout(r, 1500));
+    await new Promise((r) => setTimeout(r, 1000));
   }
   return { known: false, isAdmin: false };
 }
@@ -397,6 +405,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       try {
         hadPendingRedirect = sessionStorage.getItem(PENDING_REDIRECT_KEY) === '1';
       } catch {}
+
+      if (!hadPendingRedirect && typeof navigator !== 'undefined' && !navigator.onLine) {
+        return;
+      }
 
       try {
         const redirectResult = await getRedirectResult(auth, browserPopupRedirectResolver);

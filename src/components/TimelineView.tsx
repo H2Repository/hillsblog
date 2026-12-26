@@ -15,8 +15,10 @@ import {
   Camera, 
   Route, 
   ChevronRight,
-  Sparkles
+  Sparkles,
+  ExternalLink
 } from 'lucide-react';
+import { buildGoogleMapsUrl, hasValidCoordinates } from '../utils/geo';
 
 interface TimelineViewProps {
   diaries: DiaryEntry[];
@@ -191,6 +193,20 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                       </span>
 
                       <div className="flex items-center gap-2">
+                        {hasValidCoordinates(diary.location?.lat, diary.location?.lng) && (
+                          <a
+                            href={buildGoogleMapsUrl(diary.location.lat, diary.location.lng, {
+                              usePin: true,
+                            })}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 transition whitespace-nowrap"
+                            title="구글맵으로 보기"
+                          >
+                            <ExternalLink className="w-3 h-3" />
+                            <span>구글맵</span>
+                          </a>
+                        )}
                         <button
                           type="button"
                           onClick={() => onViewOnMap(originalDiary)}

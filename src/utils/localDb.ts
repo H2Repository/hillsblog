@@ -1,11 +1,13 @@
-import { DiaryEntry } from '../types';
+import { BlogCategoryRecord, DiaryEntry, KmlFileRecord } from '../types';
 import { sortDiariesDescending, saveDiaries } from './storage';
 
 // Database configuration
 const DB_NAME = 'hills_travel_storage_v5';
-const DB_VERSION = 2;
+const DB_VERSION = 4;
 const STORE_DIARIES = 'diaries';
 const STORE_META = 'meta';
+const STORE_KML = 'kml_files';
+const STORE_CATEGORIES = 'blog_categories';
 
 let cachedDbPromise: Promise<IDBDatabase> | null = null;
 let v4MigrationChecked = false;
@@ -26,6 +28,12 @@ async function openDB(): Promise<IDBDatabase> {
         }
         if (!db.objectStoreNames.contains(STORE_META)) {
           db.createObjectStore(STORE_META, { keyPath: 'key' });
+        }
+        if (!db.objectStoreNames.contains(STORE_KML)) {
+          db.createObjectStore(STORE_KML, { keyPath: 'id' });
+        }
+        if (!db.objectStoreNames.contains(STORE_CATEGORIES)) {
+          db.createObjectStore(STORE_CATEGORIES, { keyPath: 'id' });
         }
       };
 
@@ -200,7 +208,33 @@ export async function deleteLocalDiary(id: string): Promise<void> {
 export async function clearLocalDb(): Promise<void> {
   await clearStore(STORE_DIARIES);
   await clearStore(STORE_META);
+  await clearStore(STORE_KML);
+  await clearStore(STORE_CATEGORIES);
   saveDiaries([]);
+}
+
+export async function getAllLocalKmlFiles(): Promise<KmlFileRecord[]> {
+  try {
+    const items = await getAllFromStore<KmlFileRecord>(STORE_KML);
+    return items.sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0));
+  } catch (err) {
+    console.error('getAllLocalKmlFiles IndexedDB error:', err);
+    return [];
+  }
+}
+
+export async function saveLocalKmlFile(record: KmlFileRecord): Promise<void> {
+  await saveToStore(STORE_KML, record);
+}
+
+export async function saveMultipleLocalKmlFiles(records: KmlFileRecord[]): Promise<void> {
+  for (const record of records) {
+    await saveToStore(STORE_KML, record);
+  }
+}
+
+export async function deleteLocalKmlFile(id: string): Promise<void> {
+  await deleteFromStore(STORE_KML, id);
 }
 
 export async function getLocalMeta<T>(key: string): Promise<T | null> {
@@ -216,4 +250,32 @@ export async function setLocalMeta<T>(key: string, value: T): Promise<void> {
   try {
     await saveToStore(STORE_META, { key, value });
   } catch {}
+}
+
+export async function getAllLocalBlogCategories(): Promise<BlogCategoryRecord[]> {
+  try {
+    const items = await getAllFromStore<BlogCategoryRecord>(STORE_CATEGORIES);
+    return items.sort((a, b) => {
+      const dateCmp = String(b.tripDate || '').localeCompare(String(a.tripDate || ''));
+      if (dateCmp !== 0) return dateCmp;
+      return (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0);
+    });
+  } catch (err) {
+    console.error('getAllLocalBlogCategories IndexedDB error:', err);
+    return [];
+  }
+}
+
+export async function saveLocalBlogCategory(record: BlogCategoryRecord): Promise<void> {
+  await saveToStore(STORE_CATEGORIES, record);
+}
+
+export async function saveMultipleLocalBlogCategories(records: BlogCategoryRecord[]): Promise<void> {
+  for (const record of records) {
+    await saveToStore(STORE_CATEGORIES, record);
+  }
+}
+
+export async function deleteLocalBlogCategory(id: string): Promise<void> {
+  await deleteFromStore(STORE_CATEGORIES, id);
 }

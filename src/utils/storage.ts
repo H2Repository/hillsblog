@@ -56,9 +56,10 @@ export function diaryNeedsPhotoHydration(diary: DiaryEntry): boolean {
   if (!diary) return false;
   const rawPhotos = Array.isArray(diary.photos) ? diary.photos : [];
   if (
-    rawPhotos.some(
-      (p) => !isValidPhotoUrl(p?.url) || Boolean(p?.isThumbnailOnly) || String(p?.url || '').startsWith('/api/')
-    )
+    rawPhotos.some((p) => {
+      const url = typeof p?.url === 'string' ? p.url.trim() : '';
+      return !isValidPhotoUrl(url) || Boolean(p?.isThumbnailOnly) || url.startsWith('/api/');
+    })
   ) {
     return true;
   }

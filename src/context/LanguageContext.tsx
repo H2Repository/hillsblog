@@ -51,6 +51,7 @@ export const detectSystemLanguage = (): SupportedLanguage => {
       if (clean === 'jpn' || clean === 'jp') return 'ja';
       if (clean === 'vie') return 'vi';
       if (clean === 'spa') return 'es';
+      if (clean === 'tha') return 'th';
     }
   } catch (e) {
     console.warn('System language detection error:', e);

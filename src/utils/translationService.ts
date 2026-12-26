@@ -59,6 +59,7 @@ export const TAG_TRANSLATIONS: Record<string, Record<SupportedLanguage, string>>
     ja: '#一人旅',
     vi: '#DuLichMotMinh',
     es: '#ViajeEnSolitario',
+    th: '#เที่ยวคนเดียว',
   },
   '#힐링산책': {
     ko: '#힐링산책',
@@ -66,6 +67,7 @@ export const TAG_TRANSLATIONS: Record<string, Record<SupportedLanguage, string>>
     ja: '#癒しの散歩',
     vi: '#DiDaoThuGian',
     es: '#PaseoTranquilo',
+    th: '#เดินเล่นฮีลใจ',
   },
   '#자전거여행': {
     ko: '#자전거여행',
@@ -73,6 +75,7 @@ export const TAG_TRANSLATIONS: Record<string, Record<SupportedLanguage, string>>
     ja: '#自転車旅行',
     vi: '#DuLichXeDap',
     es: '#ViajeEnBicicleta',
+    th: '#ปั่นจักรยานเที่ยว',
   },
   '#로드바이크': {
     ko: '#로드바이크',
@@ -80,6 +83,7 @@ export const TAG_TRANSLATIONS: Record<string, Record<SupportedLanguage, string>>
     ja: '#ロードバイク',
     vi: '#XeDapCuoc',
     es: '#BicicletaDeCarretera',
+    th: '#เสือหมอบ',
   },
   '#해외라이딩': {
     ko: '#해외라이딩',
@@ -87,6 +91,7 @@ export const TAG_TRANSLATIONS: Record<string, Record<SupportedLanguage, string>>
     ja: '#海外ライディング',
     vi: '#DapXeNuocNgoai',
     es: '#CiclismoInternacional',
+    th: '#ปั่นจักรยานต่างประเทศ',
   },
   '#시마나미해도': {
     ko: '#시마나미해도',
@@ -94,6 +99,7 @@ export const TAG_TRANSLATIONS: Record<string, Record<SupportedLanguage, string>>
     ja: '#しまなみ海道',
     vi: '#ShimanamiKaido',
     es: '#ShimanamiKaido',
+    th: '#ชิมานามิไคโด',
   },
   '#르웨탄호수': {
     ko: '#르웨탄호수',
@@ -101,6 +107,7 @@ export const TAG_TRANSLATIONS: Record<string, Record<SupportedLanguage, string>>
     ja: '#日月潭',
     vi: '#HoNhatNguyet',
     es: '#LagoSunMoon',
+    th: '#ทะเลสาบสุริยันจันทรา',
   },
   '#도나우강': {
     ko: '#도나우강',
@@ -108,6 +115,7 @@ export const TAG_TRANSLATIONS: Record<string, Record<SupportedLanguage, string>>
     ja: '#ドナウ川',
     vi: '#SongDanube',
     es: '#RioDanubio',
+    th: '#แม่น้ำดานูบ',
   },
   '#일출라이딩': {
     ko: '#일출라이딩',
@@ -115,6 +123,7 @@ export const TAG_TRANSLATIONS: Record<string, Record<SupportedLanguage, string>>
     ja: '#日の出ライド',
     vi: '#DapXeDonBinhMinh',
     es: '#RutaAlAmanecer',
+    th: '#ปั่นชมพระอาทิตย์ขึ้น',
   },
   '#노을라이딩': {
     ko: '#노을라이딩',
@@ -122,6 +131,7 @@ export const TAG_TRANSLATIONS: Record<string, Record<SupportedLanguage, string>>
     ja: '#夕暮れライド',
     vi: '#DapXeHoangHon',
     es: '#RutaAlAtardecer',
+    th: '#ปั่นชมพระอาทิตย์ตก',
   },
   '#야간라이딩': {
     ko: '#야간라이딩',
@@ -129,6 +139,7 @@ export const TAG_TRANSLATIONS: Record<string, Record<SupportedLanguage, string>>
     ja: '#ナイトライド',
     vi: '#DapXeDem',
     es: '#RutaNocturna',
+    th: '#ปั่นกลางคืน',
   },
   '#자전거종주': {
     ko: '#자전거종주',
@@ -136,6 +147,7 @@ export const TAG_TRANSLATIONS: Record<string, Record<SupportedLanguage, string>>
     ja: '#自転車縦走',
     vi: '#HanhTrinhXeDap',
     es: '#TravesiaEnBicicleta',
+    th: '#ปั่นข้ามประเทศ',
   },
   '#라이딩': {
     ko: '#라이딩',
@@ -143,6 +155,7 @@ export const TAG_TRANSLATIONS: Record<string, Record<SupportedLanguage, string>>
     ja: '#ライディング',
     vi: '#DapXe',
     es: '#Ciclismo',
+    th: '#ปั่นจักรยาน',
   },
   '#새벽라이딩': {
     ko: '#새벽라이딩',
@@ -150,6 +163,7 @@ export const TAG_TRANSLATIONS: Record<string, Record<SupportedLanguage, string>>
     ja: '#早朝ライド',
     vi: '#DapXeSangSom',
     es: '#RutaAlAlba',
+    th: '#ปั่นยามเช้าตรู่',
   },
   '#수상자전거길': {
     ko: '#수상자전거길',
@@ -157,6 +171,7 @@ export const TAG_TRANSLATIONS: Record<string, Record<SupportedLanguage, string>>
     ja: '#水上サイクルロード',
     vi: '#DuongXeDapTrenNuoc',
     es: '#CicloviaFlotante',
+    th: '#เส้นทางปั่นเหนือน้ำ',
   },
   '#혼여': {
     ko: '#혼여',
@@ -164,6 +179,7 @@ export const TAG_TRANSLATIONS: Record<string, Record<SupportedLanguage, string>>
     ja: '#一人旅',
     vi: '#DuLichMotMinh',
     es: '#ViajeEnSolitario',
+    th: '#เที่ยวคนเดียว',
   },
   '#힐링': {
     ko: '#힐링',
@@ -171,6 +187,7 @@ export const TAG_TRANSLATIONS: Record<string, Record<SupportedLanguage, string>>
     ja: '#癒し',
     vi: '#ThuGian',
     es: '#Relajacion',
+    th: '#ฮีลใจ',
   },
   '#산책': {
     ko: '#산책',
@@ -178,6 +195,7 @@ export const TAG_TRANSLATIONS: Record<string, Record<SupportedLanguage, string>>
     ja: '#散歩',
     vi: '#DiDao',
     es: '#Paseo',
+    th: '#เดินเล่น',
   },
   '#맛집': {
     ko: '#맛집',
@@ -185,6 +203,7 @@ export const TAG_TRANSLATIONS: Record<string, Record<SupportedLanguage, string>>
     ja: '#グルメ',
     vi: '#AmThuc',
     es: '#Gastronomia',
+    th: '#ร้านอร่อย',
   },
   '#풍경': {
     ko: '#풍경',
@@ -192,6 +211,7 @@ export const TAG_TRANSLATIONS: Record<string, Record<SupportedLanguage, string>>
     ja: '#風景',
     vi: '#PhongCanh',
     es: '#Paisaje',
+    th: '#ทิวทัศน์',
   },
   '#바다': {
     ko: '#바다',
@@ -199,6 +219,7 @@ export const TAG_TRANSLATIONS: Record<string, Record<SupportedLanguage, string>>
     ja: '#海',
     vi: '#Bien',
     es: '#Mar',
+    th: '#ทะเล',
   },
   '#호수': {
     ko: '#호수',
@@ -206,6 +227,7 @@ export const TAG_TRANSLATIONS: Record<string, Record<SupportedLanguage, string>>
     ja: '#湖',
     vi: '#Ho',
     es: '#Lago',
+    th: '#ทะเลสาบ',
   },
 };
 
@@ -220,6 +242,7 @@ export const PHRASE_DICTIONARY: Record<string, Record<SupportedLanguage, string>
     ja: '到着初日',
     vi: 'Ngày đầu tiên đến nơi',
     es: 'Primer día de llegada',
+    th: 'วันแรกที่มาถึง',
   },
   '도착 둘째날': {
     ko: '도착 둘째날',
@@ -227,6 +250,7 @@ export const PHRASE_DICTIONARY: Record<string, Record<SupportedLanguage, string>
     ja: '到着2日目',
     vi: 'Ngày thứ hai đến nơi',
     es: 'Segundo día de llegada',
+    th: 'วันที่สองของการมาถึง',
   },
   '도착 셋째날': {
     ko: '도착 셋째날',
@@ -234,6 +258,7 @@ export const PHRASE_DICTIONARY: Record<string, Record<SupportedLanguage, string>
     ja: '到着3日目',
     vi: 'Ngày thứ ba đến nơi',
     es: 'Tercer día de llegada',
+    th: 'วันที่สามของการมาถึง',
   },
   '첫째날': {
     ko: '첫째날',
@@ -241,6 +266,7 @@ export const PHRASE_DICTIONARY: Record<string, Record<SupportedLanguage, string>
     ja: '1日目',
     vi: 'Ngày 1',
     es: 'Primer día',
+    th: 'วันที่ 1',
   },
   '둘째날': {
     ko: '둘째날',
@@ -248,6 +274,7 @@ export const PHRASE_DICTIONARY: Record<string, Record<SupportedLanguage, string>
     ja: '2日目',
     vi: 'Ngày 2',
     es: 'Segundo día',
+    th: 'วันที่ 2',
   },
   '셋째날': {
     ko: '셋째날',
@@ -255,6 +282,7 @@ export const PHRASE_DICTIONARY: Record<string, Record<SupportedLanguage, string>
     ja: '3日目',
     vi: 'Ngày 3',
     es: 'Tercer día',
+    th: 'วันที่ 3',
   },
   '마지막날': {
     ko: '마지막날',
@@ -262,6 +290,7 @@ export const PHRASE_DICTIONARY: Record<string, Record<SupportedLanguage, string>
     ja: '最終日',
     vi: 'Ngày cuối cùng',
     es: 'Último día',
+    th: 'วันสุดท้าย',
   },
   '자전거 여행 첫째날': {
     ko: '자전거 여행 첫째날',
@@ -269,6 +298,7 @@ export const PHRASE_DICTIONARY: Record<string, Record<SupportedLanguage, string>
     ja: '自転車旅行 1日目',
     vi: 'Ngày đầu chuyến du lịch xe đạp',
     es: 'Primer día de la ruta en bicicleta',
+    th: 'วันแรกของการเดินทางด้วยจักรยาน',
   },
 
   // Contents
@@ -278,6 +308,7 @@ export const PHRASE_DICTIONARY: Record<string, Record<SupportedLanguage, string>
     ja: '到着した。',
     vi: 'Tôi đã đến nơi.',
     es: 'He llegado.',
+    th: 'มาถึงแล้ว',
   },
   '도착했다.': {
     ko: '도착했다.',
@@ -285,6 +316,7 @@ export const PHRASE_DICTIONARY: Record<string, Record<SupportedLanguage, string>
     ja: '到着した。',
     vi: 'Tôi đã đến nơi.',
     es: 'He llegado.',
+    th: 'มาถึงแล้ว',
   },
   '출발했다': {
     ko: '출발했다',
@@ -292,6 +324,7 @@ export const PHRASE_DICTIONARY: Record<string, Record<SupportedLanguage, string>
     ja: '出発した。',
     vi: 'Đã xuất phát.',
     es: 'He partido.',
+    th: 'ออกเดินทางแล้ว',
   },
   '출발했다.': {
     ko: '출발했다.',
@@ -299,6 +332,7 @@ export const PHRASE_DICTIONARY: Record<string, Record<SupportedLanguage, string>
     ja: '出発した。',
     vi: 'Đã xuất phát.',
     es: 'He partido.',
+    th: 'ออกเดินทางแล้ว',
   },
   '안전하게 완주했다.': {
     ko: '안전하게 완주했다.',
@@ -306,6 +340,7 @@ export const PHRASE_DICTIONARY: Record<string, Record<SupportedLanguage, string>
     ja: '安全に完走した。',
     vi: 'Đã hoàn thành chuyến đi an toàn.',
     es: 'Completé el recorrido con seguridad.',
+    th: 'ปั่นจบเส้นทางอย่างปลอดภัยแล้ว',
   },
 
   // Local Insights
@@ -315,6 +350,7 @@ export const PHRASE_DICTIONARY: Record<string, Record<SupportedLanguage, string>
     ja: '一人で訪れても周囲の目を気にせず、落ち着いて思索できる穏やかな雰囲気。',
     vi: 'Không gian yên bình giúp bạn thoải mái suy ngẫm mà không lo bị để ý dù đi một mình.',
     es: 'Un ambiente tranquilo donde puedes meditar cómodamente sin sentirte observado, incluso visitando solo.',
+    th: 'บรรยากาศเงียบสงบ เหมาะกับการพักผ่อนและใช้ความคิดอย่างสบายใจแม้มาเที่ยวคนเดียว',
   },
   '혼자만의 시간을 오롯이 느끼기 좋은 여유로운 장소': {
     ko: '혼자만의 시간을 오롯이 느끼기 좋은 여유로운 장소',
@@ -322,6 +358,7 @@ export const PHRASE_DICTIONARY: Record<string, Record<SupportedLanguage, string>
     ja: '一人の時間を心ゆくまで感じられるゆったりとした場所。',
     vi: 'Một nơi thư thả lý tưởng để tận hưởng trọn vẹn khoảng thời gian riêng tư.',
     es: 'Un lugar sereno ideal para disfrutar de tu propio tiempo en soledad.',
+    th: 'สถานที่เงียบสงบ เหมาะสำหรับการใช้เวลาอยู่กับตัวเองอย่างเต็มที่',
   },
 };
 

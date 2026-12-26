@@ -32,11 +32,30 @@ export const users = pgTable('users', {
   createdAt: timestamp('created_at').defaultNow(),
 });
 
+export const blogCategories = pgTable('blog_categories', {
+  id: text('id').primaryKey(),
+  userId: integer('user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  code: text('code').notNull().unique(),
+  tripDate: text('trip_date').notNull(),
+  endDate: text('end_date'),
+  title: text('title').notNull(),
+  conceptHtml: text('concept_html').notNull().default(''),
+  createdAtMs: bigint('created_at_ms', { mode: 'number' }).notNull(),
+  updatedAtMs: bigint('updated_at_ms', { mode: 'number' }).notNull(),
+  createdAt: timestamp('created_at').defaultNow(),
+  updatedAt: timestamp('updated_at').defaultNow(),
+});
+
 export const diaries = pgTable('diaries', {
   id: text('id').primaryKey(),
   userId: integer('user_id')
     .references(() => users.id, { onDelete: 'cascade' })
     .notNull(),
+  categoryId: text('category_id').references(() => blogCategories.id, {
+    onDelete: 'set null',
+  }),
   title: text('title').notNull(),
   content: text('content').notNull(),
   date: text('date').notNull(),
@@ -98,7 +117,54 @@ export const diaryVisits = pgTable('diary_visits', {
   createdAt: timestamp('created_at').defaultNow(),
 });
 
-export const usersRelations = relations(users, ({ many }) => ({
+export const kmlFiles = pgTable('kml_files', {
+  id: text('id').primaryKey(),
+  userId: integer('user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  name: text('name').notNull(),
+  fileName: text('file_name').notNull(),
+  country: text('country').notNull().default('기타 지역'),
+  countryCode: text('country_code').notNull().default('OTHER'),
+  sourceType: text('source_type').notNull().default('uploaded'),
+  kmlContent: text('kml_content').notNull(),
+  pointsCount: integer('points_count').notNull().default(0),
+  linesCount: integer('lines_count').notNull().default(0),
+  byteSize: integer('byte_size').notNull().default(0),
+  visibleOnMap: boolean('visible_on_map').notNull().default(true),
+  downloadCount: integer('download_count').notNull().default(0),
+  lastDownloadedAtMs: bigint('last_downloaded_at_ms', { mode: 'number' }),
+  createdAtMs: bigint('created_at_ms', { mode: 'number' }).notNull(),
+  updatedAtMs: bigint('updated_at_ms', { mode: 'number' }).notNull(),
+  createdAt: timestamp('created_at').defaultNow(),
+  updatedAt: timestamp('updated_at').defaultNow(),
+});
+
+export const siteSettings = pgTable('site_settings', {
+  id: text('id').primaryKey(),
+  userId: integer('user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull()
+    .unique(),
+  blogTitle: text('blog_title').notNull().default(''),
+  blogDescription: text('blog_description').notNull().default(''),
+  logoDataUrl: text('logo_data_url'),
+  updatedAtMs: bigint('updated_at_ms', { mode: 'number' }).notNull(),
+  updatedAt: timestamp('updated_at').defaultNow(),
+});
+
+export const usersRelations = relations(users, ({ many, one }) => ({
+  blogCategories: many(blogCategories),
+  diaries: many(diaries),
+  kmlFiles: many(kmlFiles),
+  siteSettings: one(siteSettings),
+}));
+
+export const blogCategoriesRelations = relations(blogCategories, ({ one, many }) => ({
+  author: one(users, {
+    fields: [blogCategories.userId],
+    references: [users.id],
+  }),
   diaries: many(diaries),
 }));
 
@@ -106,6 +172,10 @@ export const diariesRelations = relations(diaries, ({ one, many }) => ({
   author: one(users, {
     fields: [diaries.userId],
     references: [users.id],
+  }),
+  category: one(blogCategories, {
+    fields: [diaries.categoryId],
+    references: [blogCategories.id],
   }),
   photos: many(diaryPhotos),
   visits: many(diaryVisits),
@@ -126,5 +196,19 @@ export const diaryVisitsRelations = relations(diaryVisits, ({ one }) => ({
   diary: one(diaries, {
     fields: [diaryVisits.diaryId],
     references: [diaries.id],
+  }),
+}));
+
+export const kmlFilesRelations = relations(kmlFiles, ({ one }) => ({
+  author: one(users, {
+    fields: [kmlFiles.userId],
+    references: [users.id],
+  }),
+}));
+
+export const siteSettingsRelations = relations(siteSettings, ({ one }) => ({
+  owner: one(users, {
+    fields: [siteSettings.userId],
+    references: [users.id],
   }),
 }));

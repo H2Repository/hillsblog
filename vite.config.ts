@@ -100,69 +100,13 @@ export default defineConfig(({ command }) => {
             },
           ],
         },
-        workbox: {
-          importScripts: ['sw-auto-diary.js'],
-          cleanupOutdatedCaches: true,
-          clientsClaim: true,
-          skipWaiting: true,
+        strategies: 'injectManifest',
+        srcDir: 'src',
+        filename: 'sw.ts',
+        injectManifest: {
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
-          globPatterns: ['**/*.{js,css,ico,png,svg,woff,woff2}'],
+          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           globIgnores: ['**/assets/aistudio/**', '**/pwa-*.png'],
-          navigateFallback: undefined,
-          ignoreURLParametersMatching: [/.*/],
-          runtimeCaching: [
-            {
-              urlPattern: ({ request, sameOrigin, url }) =>
-                sameOrigin &&
-                request.mode === 'navigate' &&
-                !url.pathname.startsWith('/api/') &&
-                !url.pathname.startsWith('/__/'),
-              handler: 'NetworkFirst',
-              options: {
-                cacheName: 'html-nav-cache-v1',
-                networkTimeoutSeconds: 4,
-                expiration: {
-                  maxEntries: 8,
-                  maxAgeSeconds: 60 * 60 * 24 * 7,
-                },
-                cacheableResponse: {
-                  statuses: [200],
-                },
-              },
-            },
-            {
-              urlPattern: ({ sameOrigin, url }) =>
-                sameOrigin &&
-                !url.pathname.startsWith('/api/') &&
-                !url.pathname.startsWith('/__/') &&
-                /\.(?:png|jpg|jpeg|svg|gif|webp|ico|woff2?|css|js)$/i.test(url.pathname),
-              handler: 'StaleWhileRevalidate',
-              options: {
-                cacheName: 'static-assets-cache-v1',
-                expiration: {
-                  maxEntries: 120,
-                  maxAgeSeconds: 60 * 60 * 24 * 30,
-                },
-                cacheableResponse: {
-                  statuses: [0, 200],
-                },
-              },
-            },
-            {
-              urlPattern: /^https:\/\/([a-c]\.)?tile\.openstreetmap\.org\/.*/i,
-              handler: 'CacheFirst',
-              options: {
-                cacheName: 'osm-tile-cache-v2',
-                expiration: {
-                  maxEntries: 500,
-                  maxAgeSeconds: 60 * 60 * 24 * 30, // 30 days
-                },
-                cacheableResponse: {
-                  statuses: [0, 200],
-                },
-              },
-            },
-          ],
         },
         devOptions: {
           enabled: false,

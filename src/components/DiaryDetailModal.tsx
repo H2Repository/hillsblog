@@ -3,6 +3,8 @@ import { DiaryEntry, DiaryVisitRecord } from '../types';
 import { useLanguage } from '../context/LanguageContext';
 import { getLocalizedDiary } from '../utils/translationService';
 import { hasKorean, translateDiaryAsync } from '../utils/translationService';
+import { createOfflineOsmTileLayer } from '../utils/offlineMapTiles';
+import { buildGoogleMapsUrl, hasValidCoordinates } from '../utils/geo';
 import L from 'leaflet';
 import { 
   X, 
@@ -259,10 +261,7 @@ export const DiaryDetailModal: React.FC<DiaryDetailModalProps> = ({
         attributionControl: false,
       });
 
-      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-        attribution: '&copy; OpenStreetMap contributors',
-        maxZoom: 19,
-      }).addTo(map);
+      createOfflineOsmTileLayer().addTo(map);
 
       const pinIcon = L.divIcon({
         className: 'detail-map-pin',
@@ -389,7 +388,9 @@ export const DiaryDetailModal: React.FC<DiaryDetailModalProps> = ({
               ? 'vi-VN'
               : language === 'es'
                 ? 'es-ES'
-                : 'en-US';
+                : language === 'th'
+                  ? 'th-TH'
+                  : 'en-US';
       return new Intl.DateTimeFormat(locale, {
         year: 'numeric',
         month: 'short',
@@ -637,7 +638,7 @@ export const DiaryDetailModal: React.FC<DiaryDetailModalProps> = ({
                   {isTranslating ? (
                     <>
                       <Loader2 className="w-3 h-3 animate-spin text-amber-600 dark:text-amber-400" />
-                      <span>{language === 'es' ? 'Traduciendo...' : language === 'en' ? 'Translating...' : language === 'ja' ? '翻訳中...' : language === 'vi' ? 'Đang dịch...' : '번역 중...'}</span>
+                      <span>{language === 'es' ? 'Traduciendo...' : language === 'en' ? 'Translating...' : language === 'ja' ? '翻訳中...' : language === 'vi' ? 'Đang dịch...' : language === 'th' ? 'กำลังแปล...' : '번역 중...'}</span>
                     </>
                   ) : (
                     <>
@@ -756,7 +757,7 @@ export const DiaryDetailModal: React.FC<DiaryDetailModalProps> = ({
                 <p className="text-xs text-stone-500 dark:text-stone-400 break-all">
                   {displayDiary.location.address}
                 </p>
-                <div className="pt-1">
+                <div className="pt-1 flex flex-wrap items-center gap-3">
                   <button
                     type="button"
                     onClick={() => {
@@ -768,6 +769,20 @@ export const DiaryDetailModal: React.FC<DiaryDetailModalProps> = ({
                     <MapIcon className="w-3.5 h-3.5" />
                     <span>{t('viewOnFullMap')}</span>
                   </button>
+                  {hasValidCoordinates(displayDiary.location?.lat, displayDiary.location?.lng) && (
+                    <a
+                      href={buildGoogleMapsUrl(displayDiary.location.lat, displayDiary.location.lng, {
+                        usePin: true,
+                      })}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-300 dark:border-emerald-700/70 text-xs font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 transition whitespace-nowrap"
+                      title="구글맵으로 보기"
+                    >
+                      <ExternalLink className="w-3 h-3" />
+                      <span>구글맵으로 보기</span>
+                    </a>
+                  )}
                 </div>
               </div>
             </div>
