@@ -408,6 +408,7 @@ export const TravelMapView: React.FC<TravelMapViewProps> = ({
   const [sidebarTab, setSidebarTab] = useState<'diaries' | 'kml'>('diaries');
   const [confirmDeleteKmlId, setConfirmDeleteKmlId] = useState<string | null>(null);
   const [isMapExpanded, setIsMapExpanded] = useState(false);
+  const isMapExpandedRef = useRef(false);
   const [zoomLevel, setZoomLevel] = useState<number>(13);
   const [isOfflinePanelOpen, setIsOfflinePanelOpen] = useState(false);
   const [cachedTileCount, setCachedTileCount] = useState<number>(() => getCachedOfflineTileCountFast());
@@ -594,9 +595,16 @@ export const TravelMapView: React.FC<TravelMapViewProps> = ({
 
     kmlLayerGroupRef.current = L.layerGroup().addTo(map);
 
-    // 4. 폰에서 히스토리 지도 클릭시 현재 지도에서 +2 확대
+    // 모바일에서 히스토리 지도 클릭 시 크게 보기로 전환 (이미 크게 보기 상태면 +2 확대 유지)
     map.on('click', (e: L.LeafletMouseEvent) => {
       if (Date.now() - lastKmlDragEndAtRef.current < 500) return;
+      const isNarrowMobile = window.innerWidth < 768;
+      if (isNarrowMobile && !isMapExpandedRef.current) {
+        isMapExpandedRef.current = true;
+        setIsMapExpanded(true);
+        return;
+      }
+
       const isMobile =
         /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
         window.innerWidth <= 768;
@@ -637,6 +645,7 @@ export const TravelMapView: React.FC<TravelMapViewProps> = ({
   }, []);
 
   useEffect(() => {
+    isMapExpandedRef.current = isMapExpanded;
     const map = mapInstanceRef.current;
     if (!map) return;
     map.invalidateSize();
